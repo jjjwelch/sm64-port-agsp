@@ -50,6 +50,54 @@ int arm_cfg_int(const char *key, int def) {
 /* ---- log: everything the game prints (stdout/stderr) lands in sm64.log; the last run is kept as sm64.prev.log */
 static FILE *sLog;
 
+/* ---- crash report: where it died (addresses; the unstripped build resolves them), and what the game was doing */
+#include <signal.h>
+#include <ucontext.h>
+extern short gCurrLevelNum;
+extern short gCurrAreaIndex;
+extern int main(int, char **);
+static void crash_handler(int sig, siginfo_t *si, void *uc_) {
+    ucontext_t *uc = (ucontext_t *)uc_;
+    char b[256];
+    unsigned long *sp = (unsigned long *)uc->uc_mcontext.arm_sp, *p;
+    int n, i = 0;
+    n = snprintf(b, sizeof(b), "\nCRASH: signal %d code %d addr %p  level %d area %d\n", sig, si->si_code, si->si_addr, (int)gCurrLevelNum, (int)gCurrAreaIndex);
+    write(2, b, n);
+    n = snprintf(b, sizeof(b), "CRASH: pc=%08lx lr=%08lx sp=%08lx fp=%08lx cpsr=%08lx main=%p\n", uc->uc_mcontext.arm_pc, uc->uc_mcontext.arm_lr,
+                 uc->uc_mcontext.arm_sp, uc->uc_mcontext.arm_fp, uc->uc_mcontext.arm_cpsr, (void *)&main);
+    write(2, b, n);
+    n = snprintf(b, sizeof(b), "CRASH: r0=%08lx r1=%08lx r2=%08lx r3=%08lx r4=%08lx r5=%08lx r6=%08lx r7=%08lx r8=%08lx r9=%08lx r10=%08lx\n",
+                 uc->uc_mcontext.arm_r0, uc->uc_mcontext.arm_r1, uc->uc_mcontext.arm_r2, uc->uc_mcontext.arm_r3, uc->uc_mcontext.arm_r4,
+                 uc->uc_mcontext.arm_r5, uc->uc_mcontext.arm_r6, uc->uc_mcontext.arm_r7, uc->uc_mcontext.arm_r8, uc->uc_mcontext.arm_r9, uc->uc_mcontext.arm_r10);
+    write(2, b, n);
+    /* return-address candidates on the stack: words that point into the program's code */
+    n = snprintf(b, sizeof(b), "CRASH: stack:");
+    write(2, b, n);
+    for (p = sp; p < sp + 2048 && i < 40; p++) {
+        unsigned long v = *p;
+        if (v >= (unsigned long)&main - 0x400000 && v < (unsigned long)&main + 0x400000 && (v & 1) == 0 && v > 0x10000) {
+            n = snprintf(b, sizeof(b), " %08lx", v);
+            write(2, b, n);
+            i++;
+        }
+    }
+    write(2, "\n", 1);
+    _exit(128 + sig);
+}
+
+static void crash_install(void) {
+    static char altstack[32768];
+    stack_t ss;
+    struct sigaction sa;
+    ss.ss_sp = altstack; ss.ss_size = sizeof(altstack); ss.ss_flags = 0;
+    sigaltstack(&ss, NULL);
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_sigaction = crash_handler;
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    sigaction(SIGSEGV, &sa, NULL); sigaction(SIGBUS, &sa, NULL); sigaction(SIGILL, &sa, NULL);
+    sigaction(SIGFPE, &sa, NULL); sigaction(SIGABRT, &sa, NULL);
+}
+
 void arm_log_open(void) {
     if (sLog) return;
     rename("sm64.log", "sm64.prev.log");
@@ -60,6 +108,7 @@ void arm_log_open(void) {
     dup2(fileno(sLog), 2);
     setvbuf(stdout, NULL, _IOLBF, 0);
     arm_log("Super Mario 64 console port\n");
+    crash_install();
 }
 
 void arm_log(const char *fmt, ...) {

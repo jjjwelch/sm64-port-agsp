@@ -23,5 +23,6 @@ if r.returncode:
         print("libmali provides:", " ".join(names)); r = link(names)
 sys.stdout.write("\n".join(r.stderr.splitlines()[:40]) + "\n")
 if r.returncode: sys.exit(1)
+import shutil; shutil.copy2(out, out + ".unstripped")
 subprocess.run(["arm-linux-gnueabihf-strip", out], capture_output=True)
 print("linked", out, os.path.getsize(out))

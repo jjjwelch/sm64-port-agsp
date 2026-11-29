@@ -201,7 +201,7 @@ void main_func(void) {
         audio_api = &audio_pulse;
     }
 #endif
-#if HAVE_ALSA && !defined(TARGET_ARM)
+#if HAVE_ALSA
     if (audio_api == NULL && audio_alsa.init()) {
         audio_api = &audio_alsa;
     }
