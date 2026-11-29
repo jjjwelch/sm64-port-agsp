@@ -39,7 +39,7 @@ struct MainPoolBlock {
 #ifdef USE_SYSTEM_MALLOC
     void (*releaseHandler)(void *addr);
 #endif
-};
+} __attribute__((aligned(8)));       /* 32-bit: the data after the header must be 8-aligned (ARM faults on misaligned float/ldm access) */
 
 #ifdef USE_SYSTEM_MALLOC
 struct AllocOnlyPoolBlock {
@@ -518,7 +518,7 @@ void alloc_only_pool_clear(struct AllocOnlyPool *pool) {
 
 void *alloc_only_pool_alloc(struct AllocOnlyPool *pool, s32 size) {
     u8 *addr;
-    u32 s = size;
+    u32 s = ((u32) size + 7) & ~7u;      /* every allocation 8-aligned: ARM faults on misaligned float and multi-word access */
     if (pool->lastBlockSize - pool->lastBlockNextPos < s) {
         struct AllocOnlyPoolBlock *block;
         u32 nextSize = pool->lastBlockSize * 2;

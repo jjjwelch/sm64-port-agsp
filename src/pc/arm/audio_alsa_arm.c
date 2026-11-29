@@ -66,7 +66,7 @@ static int try_open(void) {
 static bool audio_alsa_init(void) {
     int tries;
     sLatencyUs = (unsigned)arm_cfg_int("audiolatency", 120000);
-    for (tries = 0; tries < 12; tries++) {
+    for (tries = 0; tries < 4; tries++) {
         if (try_open() == 0) return true;
         usleep(250000);
     }
