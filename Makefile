@@ -19,6 +19,8 @@ DEFINES :=
 TARGET_N64 ?= 0
 # Build for Emscripten/WebGL
 TARGET_WEB ?= 0
+# Build for the AGSP console (32-bit ARM Linux, GLES2 through SDL2 KMSDRM); see Platform notes in README.agsp.md
+TARGET_ARM ?= 0
 # Compiler to use (ido or gcc)
 
 
@@ -266,12 +268,15 @@ endif
 # Target Executable and Sources                                                #
 #==============================================================================#
 
+SDL_ARM ?= $(HOME)/arm/sdl
 BUILD_DIR_BASE := build
 # BUILD_DIR is the location where all build artifacts are placed
 ifeq ($(TARGET_N64),1)
   BUILD_DIR := $(BUILD_DIR_BASE)/$(VERSION)
 else ifeq ($(TARGET_WEB),1)
   BUILD_DIR := $(BUILD_DIR_BASE)/$(VERSION)_web
+else ifeq ($(TARGET_ARM),1)
+  BUILD_DIR := $(BUILD_DIR_BASE)/$(VERSION)_arm
 else
   BUILD_DIR := $(BUILD_DIR_BASE)/$(VERSION)_pc
 endif
@@ -299,6 +304,9 @@ ifeq ($(TARGET_N64),1)
   SRC_DIRS += asm lib
 else
   SRC_DIRS += src/pc src/pc/gfx src/pc/audio src/pc/controller
+  ifeq ($(TARGET_ARM),1)
+    SRC_DIRS += src/pc/arm
+  endif
 endif
 BIN_DIRS := bin bin/$(VERSION)
 
@@ -322,6 +330,11 @@ ifeq ($(TARGET_N64),1)
 endif
 GENERATED_C_FILES := $(BUILD_DIR)/assets/mario_anim_data.c $(BUILD_DIR)/assets/demo_data.c \
   $(addprefix $(BUILD_DIR)/bin/,$(addsuffix _skybox.c,$(notdir $(basename $(wildcard textures/skyboxes/*.png)))))
+
+ifeq ($(TARGET_ARM),1)
+  C_FILES := $(filter-out src/pc/gfx/gfx_glx.c src/pc/controller/wup.c src/pc/controller/controller_wup.c src/pc/audio/audio_alsa.c src/pc/audio/audio_pulse.c src/pc/controller/controller_sdl.c,$(C_FILES))
+  CXX_FILES :=
+endif
 
 ifneq ($(TARGET_N64),1)
   ULTRA_C_FILES := \
@@ -457,7 +470,10 @@ export LANG := C
 else # TARGET_N64
 
 AS := as
-ifneq ($(TARGET_WEB),1)
+ifeq ($(TARGET_ARM),1)
+  CC ?= zcc
+  CXX ?= $(CC)
+else ifneq ($(TARGET_WEB),1)
   CC := gcc
   CXX := g++
 else
@@ -481,6 +497,10 @@ ifeq ($(TARGET_LINUX),1)
   PLATFORM_CFLAGS  := -DTARGET_LINUX `pkg-config --cflags libusb-1.0`
   PLATFORM_LDFLAGS := -lm -lpthread `pkg-config --libs libusb-1.0` -lasound -lpulse -no-pie
 endif
+ifeq ($(TARGET_ARM),1)
+  PLATFORM_CFLAGS  := -DTARGET_LINUX -DTARGET_ARM -I$(SDL_ARM) -Isrc/pc/arm/gl
+  PLATFORM_LDFLAGS := # linked by tools/arm/link.sh
+endif
 ifeq ($(TARGET_WEB),1)
   PLATFORM_CFLAGS  := -DTARGET_WEB
   PLATFORM_LDFLAGS := -lm -no-pie -s TOTAL_MEMORY=20MB -g4 --source-map-base http://localhost:8080/ -s "EXTRA_EXPORTED_RUNTIME_METHODS=['callMain']"
@@ -497,8 +517,10 @@ ifeq ($(ENABLE_OPENGL),1)
     GFX_LDFLAGS += $(shell sdl2-config --libs) -lglew32 -lopengl32 -lwinmm -limm32 -lversion -loleaut32 -lsetupapi
   endif
   ifeq ($(TARGET_LINUX),1)
+    ifneq ($(TARGET_ARM),1)
     GFX_CFLAGS  += $(shell sdl2-config --cflags)
     GFX_LDFLAGS += -lGL $(shell sdl2-config --libs) -lX11 -lXrandr
+    endif
   endif
   ifeq ($(TARGET_WEB),1)
     GFX_CFLAGS  += -s USE_SDL=2
@@ -517,7 +539,12 @@ endif
 GFX_CFLAGS += -DWIDESCREEN
 
 CC_CHECK := $(CC) -fsyntax-only -fsigned-char -Wall -Wextra -Wno-format-security -D_LANGUAGE_C $(DEF_INC_CFLAGS) $(PLATFORM_CFLAGS) $(GFX_CFLAGS)
-CFLAGS := $(OPT_FLAGS) -D_LANGUAGE_C $(DEF_INC_CFLAGS) $(PLATFORM_CFLAGS) $(GFX_CFLAGS) -fno-strict-aliasing -fwrapv -march=native
+CFLAGS := $(OPT_FLAGS) -D_LANGUAGE_C $(DEF_INC_CFLAGS) $(PLATFORM_CFLAGS) $(GFX_CFLAGS) -fno-strict-aliasing -fwrapv
+ifeq ($(TARGET_ARM),1)
+  CFLAGS += -fsigned-char -ffp-contract=off -fcommon -w
+else
+  CFLAGS += -march=native
+endif
 
 ASFLAGS := -I include -I $(BUILD_DIR) $(foreach d,$(DEFINES),--defsym $(d))
 
@@ -938,6 +965,9 @@ $(ROM): $(ELF)
 $(BUILD_DIR)/$(TARGET).objdump: $(ELF)
 	$(OBJDUMP) -D $< > $@
 
+else ifeq ($(TARGET_ARM),1)
+$(EXE): $(O_FILES) $(MIO0_FILES:.mio0=.o) $(ULTRA_O_FILES) $(GODDARD_O_FILES)
+	$(PYTHON) tools/arm/link.py $@ $(SDL_ARM) $(O_FILES) $(ULTRA_O_FILES) $(GODDARD_O_FILES)
 else
 $(EXE): $(O_FILES) $(MIO0_FILES:.mio0=.o) $(ULTRA_O_FILES) $(GODDARD_O_FILES)
 	$(LD) -L $(BUILD_DIR) -o $@ $(O_FILES) $(ULTRA_O_FILES) $(GODDARD_O_FILES) $(LDFLAGS)

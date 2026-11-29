@@ -140,7 +140,15 @@ static void on_fullscreen_changed(bool is_now_fullscreen) {
     configFullscreen = is_now_fullscreen;
 }
 
+#ifdef TARGET_ARM
+#include "arm/arm_platform.h"
+extern struct GfxWindowManagerAPI gfx_arm;
+#endif
+
 void main_func(void) {
+#ifdef TARGET_ARM
+    arm_log_open();
+#endif
 #ifdef USE_SYSTEM_MALLOC
     main_pool_init();
     gGfxAllocOnlyPool = alloc_only_pool_init();
@@ -166,7 +174,9 @@ void main_func(void) {
     wm_api = &gfx_dxgi_api;
 #elif defined(ENABLE_OPENGL)
     rendering_api = &gfx_opengl_api;
-    #if defined(__linux__) || defined(__BSD__)
+    #if defined(TARGET_ARM)
+        wm_api = &gfx_arm;
+    #elif defined(__linux__) || defined(__BSD__)
         wm_api = &gfx_glx;
     #else
         wm_api = &gfx_sdl;
@@ -186,17 +196,17 @@ void main_func(void) {
         audio_api = &audio_wasapi;
     }
 #endif
-#if HAVE_PULSE_AUDIO
+#if HAVE_PULSE_AUDIO && !defined(TARGET_ARM)
     if (audio_api == NULL && audio_pulse.init()) {
         audio_api = &audio_pulse;
     }
 #endif
-#if HAVE_ALSA
+#if HAVE_ALSA && !defined(TARGET_ARM)
     if (audio_api == NULL && audio_alsa.init()) {
         audio_api = &audio_alsa;
     }
 #endif
-#ifdef TARGET_WEB
+#if defined(TARGET_WEB) || defined(TARGET_ARM)
     if (audio_api == NULL && audio_sdl.init()) {
         audio_api = &audio_sdl;
     }

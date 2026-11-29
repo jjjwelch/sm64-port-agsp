@@ -6,6 +6,7 @@
 #include "SDL2/SDL.h"
 #endif
 
+#include <stdio.h>
 #include "audio_api.h"
 
 static SDL_AudioDeviceID dev;
@@ -23,6 +24,17 @@ static bool audio_sdl_init(void) {
     want.samples = 512;
     want.callback = NULL;
     dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
+#ifdef TARGET_ARM
+    /* the console's sound server is sometimes not ready at the first try */
+    for (int tries = 0; dev == 0 && tries < 8; tries++) {
+        fprintf(stderr, "audio: open failed (%s), retrying\n", SDL_GetError());
+        SDL_Delay(250);
+        SDL_QuitSubSystem(SDL_INIT_AUDIO);
+        SDL_InitSubSystem(SDL_INIT_AUDIO);
+        dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
+    }
+    if (dev != 0) fprintf(stderr, "audio: opened %d Hz, %d channels, %d samples\n", have.freq, have.channels, have.samples);
+#endif
     if (dev == 0) {
         fprintf(stderr, "SDL_OpenAudio error: %s\n", SDL_GetError());
         return false;
