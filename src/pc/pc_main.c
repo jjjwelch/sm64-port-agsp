@@ -103,7 +103,8 @@ static double arm_us(void) {
 double gArmGfxUs;                       /* time spent in gfx_run this frame (display lists -> GL calls) */
 static double sLogic, sGfx, sAudio, sWorkMax, sFrameMax, sLast, sCpu;
 extern double gArmDrawUs, gArmTexUs, gArmFinishUs;
-extern int gArmDraws, gArmTris, gArmTexUploads, gArmShaders;
+extern int gArmDraws, gArmTris, gArmTexUploads, gArmShaders, gArmNewShaders;
+extern short gCurrLevelNum, gCurrAreaIndex;
 static double sDraw, sTex, sFin;
 static long sDraws, sTris, sUps, sShaders;
 static double cpu_us(void) {
@@ -112,6 +113,7 @@ static double cpu_us(void) {
     return ts.tv_sec * 1e6 + ts.tv_nsec / 1e3;
 }
 static double sCpuStart;
+static int sFrameNo;
 static int sFrames;
 #endif
 
@@ -151,6 +153,11 @@ void produce_one_frame(void) {
         double t3 = arm_us();
         sLogic += t1 - t0 - gArmGfxUs; sGfx += gArmGfxUs; sAudio += t3 - t1;
         sCpu += cpu_us() - sCpuStart;
+        if (t3 - t0 > 70000 && sFrameNo > 120)       /* a frame far over its 33 ms: say when and what was going on */
+            arm_log("slow frame: %.0f ms (game logic %.0f ms, sound %.0f ms) level %d area %d, %d texture uploads, %d shaders compiled\n",
+                    (t3 - t0) / 1000, (t1 - t0 - gArmGfxUs) / 1000, (t3 - t1) / 1000, (int)gCurrLevelNum, (int)gCurrAreaIndex, gArmTexUploads, gArmNewShaders);
+        gArmNewShaders = 0;
+        sFrameNo++;
         sDraw += gArmDrawUs; sTex += gArmTexUs; sFin += gArmFinishUs; sDraws += gArmDraws; sTris += gArmTris; sUps += gArmTexUploads; sShaders += gArmShaders;
         gArmDrawUs = gArmTexUs = gArmFinishUs = 0; gArmDraws = gArmTris = gArmTexUploads = gArmShaders = 0;
         if (t3 - t0 > sWorkMax) sWorkMax = t3 - t0;

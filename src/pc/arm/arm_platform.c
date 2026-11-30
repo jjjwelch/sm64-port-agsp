@@ -165,8 +165,10 @@ uint64_t arm_now_ms(void) {
     return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
 }
 
+extern void arm_save_flush(void);
 void arm_exit_now(void) {
     arm_log("exit\n");
+    arm_save_flush();
     log_flush(1);
     _exit(0);       /* SDL's DRM state is restored by the kernel when the process goes */
 }

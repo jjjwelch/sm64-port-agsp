@@ -179,12 +179,38 @@ static void gfx_flush(void) {
     }
 }
 
+#ifdef TARGET_ARM
+#include <stdio.h>
+#include <time.h>
+#include "../arm/arm_platform.h"
+int gArmNewShaders;                     /* shaders compiled this frame (a compile can take most of a frame) */
+static int sShaderWarm;                 /* 1 while the saved list is being compiled at start */
+static double shader_now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1e3 + ts.tv_nsec / 1e6;
+}
+#endif
+
 static struct ShaderProgram *gfx_lookup_or_create_shader_program(uint32_t shader_id) {
     struct ShaderProgram *prg = gfx_rapi->lookup_shader(shader_id);
     if (prg == NULL) {
+#ifdef TARGET_ARM
+        double a = shader_now_ms(), ms;
+#endif
         gfx_rapi->unload_shader(rendering_state.shader_program);
         prg = gfx_rapi->create_and_load_new_shader(shader_id);
         rendering_state.shader_program = prg;
+#ifdef TARGET_ARM
+        ms = shader_now_ms() - a;
+        if (!sShaderWarm) {
+            /* a shader the game needed in the middle of play: remember it, so the next start compiles it up front */
+            FILE *f = fopen("shaders.txt", "a");
+            gArmNewShaders++;
+            arm_log("shader: %08x compiled during play, %.0f ms\n", (unsigned)shader_id, ms);
+            if (f) { fprintf(f, "%08x\n", (unsigned)shader_id); fclose(f); }
+        }
+#endif
     }
     return prg;
 }
@@ -1646,6 +1672,21 @@ void gfx_init(struct GfxWindowManagerAPI *wapi, struct GfxRenderingAPI *rapi, co
     for (size_t i = 0; i < sizeof(precomp_shaders) / sizeof(uint32_t); i++) {
         gfx_lookup_or_create_shader_program(precomp_shaders[i]);
     }
+#ifdef TARGET_ARM
+    {   /* the shaders earlier sessions needed during play (shaders.txt, one hex number a line) */
+        FILE *f = fopen("shaders.txt", "r");
+        unsigned id;
+        int n = 0;
+        double a = shader_now_ms();
+        sShaderWarm = 1;
+        while (f && fscanf(f, "%x", &id) == 1) {
+            if (gfx_rapi->lookup_shader(id) == NULL) { gfx_lookup_or_create_shader_program(id); n++; }
+        }
+        if (f) fclose(f);
+        sShaderWarm = 0;
+        if (n) arm_log("shader: %d saved shaders compiled at start, %.0f ms\n", n, shader_now_ms() - a);
+    }
+#endif
 }
 
 struct GfxRenderingAPI *gfx_get_current_rendering_api(void) {

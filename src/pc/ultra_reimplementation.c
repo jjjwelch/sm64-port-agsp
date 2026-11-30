@@ -121,6 +121,78 @@ s32 osEepromProbe(UNUSED OSMesgQueue *mq) {
     return 1;
 }
 
+#ifdef TARGET_ARM
+/* The save file is kept in memory and written by a background thread: a write to the SD card can take longer than a
+ * frame (and than the sound buffer), and the game saves in the middle of play and in the pause menu. */
+#include <pthread.h>
+#include <unistd.h>
+static u8 sSaveCache[512];
+static int sSaveHave, sSavePending, sSaveThread;
+static pthread_mutex_t sSaveMu = PTHREAD_MUTEX_INITIALIZER;
+
+static int arm_save_load(u8 *out) {
+    int have;
+    pthread_mutex_lock(&sSaveMu);
+    if (!sSaveHave) {
+        FILE *fp = fopen("sm64_save_file.bin", "rb");
+        if (fp) {
+            if (fread(sSaveCache, 1, 512, fp) == 512) sSaveHave = 1;
+            fclose(fp);
+        }
+    }
+    have = sSaveHave;
+    if (have) memcpy(out, sSaveCache, 512);
+    pthread_mutex_unlock(&sSaveMu);
+    return have;
+}
+
+static void *arm_save_thread(void *arg) {
+    (void)arg;
+    for (;;) {
+        u8 copy[512];
+        FILE *fp;
+        pthread_mutex_lock(&sSaveMu);
+        if (!sSavePending) { sSaveThread = 0; pthread_mutex_unlock(&sSaveMu); return NULL; }
+        sSavePending = 0;
+        memcpy(copy, sSaveCache, 512);
+        pthread_mutex_unlock(&sSaveMu);
+        fp = fopen("sm64_save_file.bin", "wb");
+        if (fp) { fwrite(copy, 1, 512, fp); fclose(fp); }
+    }
+}
+
+static void arm_save_store(const u8 *content) {
+    pthread_mutex_lock(&sSaveMu);
+    memcpy(sSaveCache, content, 512);
+    sSaveHave = 1;
+    sSavePending = 1;
+    if (!sSaveThread) {
+        pthread_t th;
+        if (pthread_create(&th, NULL, arm_save_thread, NULL) == 0) { sSaveThread = 1; pthread_detach(th); }
+        else { /* no thread: write here */
+            FILE *fp;
+            sSavePending = 0;
+            fp = fopen("sm64_save_file.bin", "wb");
+            if (fp) { fwrite(sSaveCache, 1, 512, fp); fclose(fp); }
+        }
+    }
+    pthread_mutex_unlock(&sSaveMu);
+}
+
+/* the program is about to exit: let a save in flight finish */
+void arm_save_flush(void) {
+    int i;
+    for (i = 0; i < 200; i++) {
+        int busy;
+        pthread_mutex_lock(&sSaveMu);
+        busy = sSavePending || sSaveThread;
+        pthread_mutex_unlock(&sSaveMu);
+        if (!busy) break;
+        usleep(10000);
+    }
+}
+#endif
+
 s32 osEepromLongRead(UNUSED OSMesgQueue *mq, u8 address, u8 *buffer, int nbytes) {
     u8 content[512];
     s32 ret = -1;
@@ -145,6 +217,12 @@ s32 osEepromLongRead(UNUSED OSMesgQueue *mq, u8 address, u8 *buffer, int nbytes)
         memcpy(buffer, content + address * 8, nbytes);
         ret = 0;
     }
+#elif defined(TARGET_ARM)
+    if (!arm_save_load(content)) {
+        return -1;
+    }
+    memcpy(buffer, content + address * 8, nbytes);
+    ret = 0;
 #else
     FILE *fp = fopen("sm64_save_file.bin", "rb");
     if (fp == NULL) {
@@ -174,6 +252,9 @@ s32 osEepromLongWrite(UNUSED OSMesgQueue *mq, u8 address, u8 *buffer, int nbytes
         }
         localStorage.sm64_save_file = btoa(str);
     }, content);
+    s32 ret = 0;
+#elif defined(TARGET_ARM)
+    arm_save_store(content);
     s32 ret = 0;
 #else
     FILE* fp = fopen("sm64_save_file.bin", "wb");

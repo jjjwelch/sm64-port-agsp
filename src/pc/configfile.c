@@ -219,8 +219,44 @@ void configfile_load(const char *filename) {
     fclose(file);
 }
 
+#ifdef TARGET_ARM
+#include <pthread.h>
+static void configfile_save_now(const char *filename);
+static char sCfgName[128];
+static int sCfgPending, sCfgThread;
+static pthread_mutex_t sCfgMu = PTHREAD_MUTEX_INITIALIZER;
+
+static void *configfile_thread(void *arg) {
+    (void)arg;
+    for (;;) {
+        char name[128];
+        pthread_mutex_lock(&sCfgMu);
+        if (!sCfgPending) { sCfgThread = 0; pthread_mutex_unlock(&sCfgMu); return NULL; }
+        sCfgPending = 0;
+        snprintf(name, sizeof(name), "%s", sCfgName);
+        pthread_mutex_unlock(&sCfgMu);
+        configfile_save_now(name);
+    }
+}
+
+// Saved by a background thread: a write to the SD card can take longer than a frame
+void configfile_save(const char *filename) {
+    pthread_mutex_lock(&sCfgMu);
+    snprintf(sCfgName, sizeof(sCfgName), "%s", filename);
+    sCfgPending = 1;
+    if (!sCfgThread) {
+        pthread_t th;
+        if (pthread_create(&th, NULL, configfile_thread, NULL) == 0) { sCfgThread = 1; pthread_detach(th); }
+        else { sCfgPending = 0; pthread_mutex_unlock(&sCfgMu); configfile_save_now(filename); return; }
+    }
+    pthread_mutex_unlock(&sCfgMu);
+}
+
+static void configfile_save_now(const char *filename) {
+#else
 // Writes the config file to 'filename'
 void configfile_save(const char *filename) {
+#endif
     FILE *file;
 
     printf("Saving configuration to '%s'\n", filename);
