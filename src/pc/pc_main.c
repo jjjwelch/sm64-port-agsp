@@ -61,11 +61,25 @@ void set_vblank_handler(UNUSED s32 index, UNUSED struct VblankHandler *handler, 
 static uint8_t inited = 0;
 
 #include "game/game_init.h" // for gGlobalTimer
+#ifdef TARGET_ARM
+#include <time.h>
+#endif
 void exec_display_list(struct SPTask *spTask) {
     if (!inited) {
         return;
     }
+#ifdef TARGET_ARM
+    {
+        extern double gArmGfxUs;
+        struct timespec a, b;
+        clock_gettime(CLOCK_MONOTONIC, &a);
+        gfx_run((Gfx *)spTask->task.t.data_ptr);
+        clock_gettime(CLOCK_MONOTONIC, &b);
+        gArmGfxUs += (b.tv_sec - a.tv_sec) * 1e6 + (b.tv_nsec - a.tv_nsec) / 1e3;
+    }
+#else
     gfx_run((Gfx *)spTask->task.t.data_ptr);
+#endif
 }
 
 #define printf
@@ -78,9 +92,32 @@ void exec_display_list(struct SPTask *spTask) {
 #define SAMPLES_LOW 528
 #endif
 
+#ifdef TARGET_ARM
+#include <time.h>
+#include "arm/arm_platform.h"
+static double arm_us(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1e6 + ts.tv_nsec / 1e3;
+}
+double gArmGfxUs;                       /* time spent in gfx_run this frame (display lists -> GL calls) */
+static double sLogic, sGfx, sAudio, sWorkMax, sFrameMax, sLast;
+static int sFrames;
+#endif
+
 void produce_one_frame(void) {
+#ifdef TARGET_ARM
+    double t0, t1, t2;
+    t0 = arm_us();
+    if (sLast) { double d = t0 - sLast; if (d > sFrameMax) sFrameMax = d; }
+    sLast = t0;
+    gArmGfxUs = 0;
+#endif
     gfx_start_frame();
     game_loop_one_iteration();
+#ifdef TARGET_ARM
+    t1 = arm_us();
+#endif
     
     int samples_left = audio_api->buffered();
     u32 num_audio_samples = samples_left < audio_api->get_desired_buffered() ? SAMPLES_HIGH : SAMPLES_LOW;
@@ -94,7 +131,22 @@ void produce_one_frame(void) {
         create_next_audio_buffer(audio_buffer + i * (num_audio_samples * 2), num_audio_samples);
     }
     //printf("Audio samples before submitting: %d\n", audio_api->buffered());
+#ifdef TARGET_ARM
+    t2 = arm_us();
+#endif
     audio_api->play((u8 *)audio_buffer, 2 * num_audio_samples * 4);
+#ifdef TARGET_ARM
+    {
+        double t3 = arm_us();
+        sLogic += t1 - t0 - gArmGfxUs; sGfx += gArmGfxUs; sAudio += t3 - t1;
+        if (t3 - t0 > sWorkMax) sWorkMax = t3 - t0;
+        if (++sFrames >= 300) {
+            arm_log("perf: per frame logic %.1f ms, display lists %.1f ms, audio %.1f ms; slowest frame's work %.1f ms, longest frame %.1f ms\n",
+                    sLogic / sFrames / 1000, sGfx / sFrames / 1000, sAudio / sFrames / 1000, sWorkMax / 1000, sFrameMax / 1000);
+            sLogic = sGfx = sAudio = sWorkMax = sFrameMax = 0; sFrames = 0;
+        }
+    }
+#endif
     
     gfx_end_frame();
 }

@@ -690,6 +690,8 @@ $(BUILD_DIR)/include/text_strings.h: $(BUILD_DIR)/include/text_menu_strings.h
 $(BUILD_DIR)/src/menu/file_select.o: $(BUILD_DIR)/include/text_strings.h
 $(BUILD_DIR)/src/menu/star_select.o: $(BUILD_DIR)/include/text_strings.h
 $(BUILD_DIR)/src/game/ingame_menu.o: $(BUILD_DIR)/include/text_strings.h
+# the hot paths: the audio synthesis and mixer, the renderer, collision
+$(BUILD_DIR)/src/pc/mixer.o $(BUILD_DIR)/src/audio/synthesis.o $(BUILD_DIR)/src/pc/gfx/gfx_pc.o $(BUILD_DIR)/src/engine/surface_collision.o $(BUILD_DIR)/src/game/rendering_graph_node.o: CFLAGS += -O3
 $(BUILD_DIR)/src/game/camera.o: $(BUILD_DIR)/include/text_strings.h
 
 

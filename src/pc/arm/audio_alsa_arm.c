@@ -22,7 +22,8 @@ static int (*p_close)(snd_pcm_t *);
 static int (*p_delay)(snd_pcm_t *, long *);
 
 static snd_pcm_t *sPcm;
-static unsigned sLatencyUs = 120000;
+static unsigned sLatencyUs = 160000;
+static int sDesired = 2400;       /* frames the game keeps queued: a late frame must not run the device dry */
 static int sFails;
 static uint64_t sNextTry;
 
@@ -57,6 +58,11 @@ static int try_open(void) {
             continue;
         }
         sPcm = h;
+        {   /* start with some silence queued, so the first late frame does not underrun */
+            static int16_t sil[1600 * 2];
+            int n;
+            for (n = 0; n < 3 && p_writei(sPcm, sil, 1600) > 0; n++) {}
+        }
         arm_log("audio: opened \"%s\" at 32000 Hz\n", names[i]);
         return 0;
     }
@@ -65,7 +71,9 @@ static int try_open(void) {
 
 static bool audio_alsa_init(void) {
     int tries;
-    sLatencyUs = (unsigned)arm_cfg_int("audiolatency", 120000);
+    sLatencyUs = (unsigned)arm_cfg_int("audiolatency", 160000);
+    sDesired = arm_cfg_int("audiobuffer", 2400);
+    if (sDesired < 1100) sDesired = 1100;
     for (tries = 0; tries < 4; tries++) {
         if (try_open() == 0) return true;
         usleep(250000);
@@ -81,7 +89,7 @@ static int audio_alsa_buffered(void) {
 }
 
 static int audio_alsa_get_desired_buffered(void) {
-    return 1100;
+    return sDesired;
 }
 
 static void audio_alsa_play(const uint8_t *buf, size_t len) {
