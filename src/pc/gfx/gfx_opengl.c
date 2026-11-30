@@ -51,6 +51,10 @@ static GLuint opengl_vbo;
 
 static uint32_t frame_count;
 static uint32_t current_height;
+#ifdef TARGET_ARM
+static int rt_on = -1;                              /* off-screen picture: -1 not set up yet, 0 off, 1 on */
+static float rt_sx = 1.0f;                          /* picture pixels per game-viewport pixel, horizontally */
+#endif
 
 static bool gfx_opengl_z_is_from_0_to_1(void) {
     return false;
@@ -467,11 +471,17 @@ static void gfx_opengl_set_zmode_decal(bool zmode_decal) {
 }
 
 static void gfx_opengl_set_viewport(int x, int y, int width, int height) {
+#ifdef TARGET_ARM
+    if (rt_on > 0 && rt_sx != 1.0f) { x = (int)(x * rt_sx + 0.5f); width = (int)(width * rt_sx + 0.5f); }
+#endif
     glViewport(x, y, width, height);
     current_height = height;
 }
 
 static void gfx_opengl_set_scissor(int x, int y, int width, int height) {
+#ifdef TARGET_ARM
+    if (rt_on > 0 && rt_sx != 1.0f) { x = (int)(x * rt_sx + 0.5f); width = (int)(width * rt_sx + 0.5f); }
+#endif
     glScissor(x, y, width, height);
 }
 
@@ -510,7 +520,7 @@ static void gfx_opengl_on_resize(void) {
 extern void arm_render_size(int *rw, int *rh, int *dw, int *dh);
 extern int arm_cfg_int(const char *key, int def);
 static GLuint rt_fbo, rt_tex, rt_depth, blit_prog, blit_vbo;
-static int rt_w, rt_h, rt_dw, rt_dh, rt_on = -1;
+static int rt_w, rt_h, rt_dw, rt_dh;
 
 static GLuint blit_compile(GLenum type, const char *src) {
     GLuint s = glCreateShader(type);
@@ -539,6 +549,10 @@ static void rt_setup(void) {
         glBindBuffer(GL_ARRAY_BUFFER, blit_vbo);
         glBufferData(GL_ARRAY_BUFFER, sizeof(quad), quad, GL_STATIC_DRAW);
         glBindBuffer(GL_ARRAY_BUFFER, opengl_vbo);
+    }
+    {   /* the game lays out a rw-wide (16:9) picture; it is stored renderwidth pixels wide and stretched back out */
+        int bw = arm_cfg_int("renderwidth", 640);
+        if (bw >= 64 && bw < rw) { rt_sx = (float)bw / (float)rw; rw = bw; }
     }
     glGenTextures(1, &rt_tex);
     glActiveTexture(GL_TEXTURE0);
