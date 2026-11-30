@@ -56,11 +56,13 @@ static FILE *sLog;
 extern short gCurrLevelNum;
 extern short gCurrAreaIndex;
 extern int main(int, char **);
+static void log_flush(int blocking);
 static void crash_handler(int sig, siginfo_t *si, void *uc_) {
     ucontext_t *uc = (ucontext_t *)uc_;
     char b[256];
     unsigned long *sp = (unsigned long *)uc->uc_mcontext.arm_sp, *p;
     int n, i = 0;
+    log_flush(0);
     n = snprintf(b, sizeof(b), "\nCRASH: signal %d code %d addr %p  level %d area %d\n", sig, si->si_code, si->si_addr, (int)gCurrLevelNum, (int)gCurrAreaIndex);
     write(2, b, n);
     n = snprintf(b, sizeof(b), "CRASH: pc=%08lx lr=%08lx sp=%08lx fp=%08lx cpsr=%08lx main=%p\n", uc->uc_mcontext.arm_pc, uc->uc_mcontext.arm_lr,
@@ -111,12 +113,50 @@ void arm_log_open(void) {
     crash_install();
 }
 
+/* The log is written by a background thread: a write to the SD card can take tens of milliseconds, and a frame
+ * that logged (a pad press, the fps line) would be a late frame. */
+#include <pthread.h>
+static char sRing[65536], sOut[65536];
+static size_t sRingLen;
+static pthread_mutex_t sRingMu = PTHREAD_MUTEX_INITIALIZER;
+static int sFlusher;
+
+static void log_flush(int blocking) {
+    size_t n;
+    if (!sLog) return;
+    if (blocking) pthread_mutex_lock(&sRingMu);
+    else if (pthread_mutex_trylock(&sRingMu) != 0) return;
+    n = sRingLen;
+    memcpy(sOut, sRing, n);
+    sRingLen = 0;
+    pthread_mutex_unlock(&sRingMu);
+    if (n) { ssize_t w = write(fileno(sLog), sOut, n); (void)w; }
+}
+
+static void *log_thread(void *arg) {
+    (void)arg;
+    for (;;) { usleep(300000); log_flush(1); }
+    return NULL;
+}
+
 void arm_log(const char *fmt, ...) {
+    char tmp[512];
+    int n;
     va_list ap;
     va_start(ap, fmt);
-    vfprintf(sLog ? sLog : stderr, fmt, ap);
+    n = vsnprintf(tmp, sizeof(tmp), fmt, ap);
     va_end(ap);
-    if (sLog) fflush(sLog);
+    if (n < 0) return;
+    if (n >= (int)sizeof(tmp)) n = sizeof(tmp) - 1;
+    if (!sLog) { fwrite(tmp, 1, n, stderr); return; }
+    pthread_mutex_lock(&sRingMu);
+    if (sRingLen + n <= sizeof(sRing)) { memcpy(sRing + sRingLen, tmp, n); sRingLen += n; }
+    pthread_mutex_unlock(&sRingMu);
+    if (!sFlusher) {
+        pthread_t th;
+        sFlusher = 1;
+        if (pthread_create(&th, NULL, log_thread, NULL) == 0) pthread_detach(th);
+    }
 }
 
 uint64_t arm_now_ms(void) {
@@ -127,7 +167,7 @@ uint64_t arm_now_ms(void) {
 
 void arm_exit_now(void) {
     arm_log("exit\n");
-    if (sLog) fflush(sLog);
+    log_flush(1);
     _exit(0);       /* SDL's DRM state is restored by the kernel when the process goes */
 }
 

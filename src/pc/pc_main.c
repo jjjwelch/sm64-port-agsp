@@ -155,10 +155,12 @@ void produce_one_frame(void) {
         gArmDrawUs = gArmTexUs = gArmFinishUs = 0; gArmDraws = gArmTris = gArmTexUploads = gArmShaders = 0;
         if (t3 - t0 > sWorkMax) sWorkMax = t3 - t0;
         if (++sFrames >= 300) {
+            if (arm_cfg_int("perflog", 0)) {
             arm_log("perf: per frame logic %.1f ms, display lists %.1f ms, audio %.1f ms; slowest frame's work %.1f ms, longest frame %.1f ms\n",
                     sLogic / sFrames / 1000, sGfx / sFrames / 1000, sAudio / sFrames / 1000, sWorkMax / 1000, sFrameMax / 1000);
             arm_log("perf: drawing calls %.1f ms (%ld draws, %ld triangles, %ld shader switches per frame), texture uploads %.1f ms (%ld per frame), the GPU still finishing %.1f ms; this thread's CPU time %.1f ms of the frame\n",
                     sDraw / sFrames / 1000, sDraws / sFrames, sTris / sFrames, sShaders / sFrames, sTex / sFrames / 1000, sUps / sFrames, sFin / sFrames / 1000, sCpu / sFrames / 1000);
+            }
             sLogic = sGfx = sAudio = sWorkMax = sFrameMax = sCpu = sDraw = sTex = sFin = 0; sFrames = 0; sDraws = sTris = sUps = sShaders = 0;
         }
     }
