@@ -88,8 +88,27 @@ static void gfx_opengl_unload_shader(struct ShaderProgram *old_prg) {
 
 static struct ShaderProgram *cur_prg;
 
+#ifdef TARGET_ARM
+#include <time.h>
+extern int arm_cfg_int(const char *key, int def);
+/* what the renderer spent this frame (read by pc_main.c's perf line) */
+double gArmDrawUs, gArmTexUs, gArmFinishUs;
+int gArmDraws, gArmTris, gArmTexUploads, gArmShaders;
+static int sPerfDetail = -1, sRing = -1;
+static GLuint sRingBuf;
+static size_t sRingPos, sRingCap = 1 << 20;
+static double now_us(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1e6 + ts.tv_nsec / 1e3;
+}
+#endif
+
 static void gfx_opengl_load_shader(struct ShaderProgram *new_prg) {
     cur_prg = new_prg;
+#ifdef TARGET_ARM
+    gArmShaders++;
+#endif
     glUseProgram(new_prg->opengl_program_id);
     gfx_opengl_vertex_array_set_attribs(new_prg);
     gfx_opengl_set_uniforms(new_prg);
@@ -430,7 +449,14 @@ static void gfx_opengl_select_texture(int tile, GLuint texture_id) {
 }
 
 static void gfx_opengl_upload_texture(const uint8_t *rgba32_buf, int width, int height) {
+#ifdef TARGET_ARM
+    double a = now_us();
+    gArmTexUploads++;
+#endif
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba32_buf);
+#ifdef TARGET_ARM
+    gArmTexUs += now_us() - a;
+#endif
 }
 
 static uint32_t gfx_cm_to_opengl(uint32_t val) {
@@ -495,8 +521,39 @@ static void gfx_opengl_set_use_alpha(bool use_alpha) {
 
 static void gfx_opengl_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size_t buf_vbo_num_tris) {
     //printf("flushing %d tris\n", buf_vbo_num_tris);
+#ifdef TARGET_ARM
+    double a = now_us();
+    gArmDraws++; gArmTris += (int)buf_vbo_num_tris;
+    if (sRing < 0) { sRing = arm_cfg_int("vboring", 0); sPerfDetail = arm_cfg_int("perfdetail", 1); }
+    if (sRing && cur_prg) {
+        /* one big buffer filled front to back each frame: no new storage per draw, and no overwriting what is queued */
+        size_t bytes = sizeof(float) * buf_vbo_len, pos = 0, base;
+        int i;
+        if (!sRingBuf) { glGenBuffers(1, &sRingBuf); }
+        glBindBuffer(GL_ARRAY_BUFFER, sRingBuf);
+        if (sRingPos == 0 || sRingPos + bytes > sRingCap) {
+            glBufferData(GL_ARRAY_BUFFER, sRingCap, NULL, GL_STREAM_DRAW);      /* a fresh, empty one */
+            sRingPos = 0;
+        }
+        base = sRingPos;
+        glBufferSubData(GL_ARRAY_BUFFER, base, bytes, buf_vbo);
+        sRingPos += (bytes + 15) & ~(size_t)15;
+        for (i = 0; i < cur_prg->num_attribs; i++) {
+            glVertexAttribPointer(cur_prg->attrib_locations[i], cur_prg->attrib_sizes[i], GL_FLOAT, GL_FALSE,
+                                  cur_prg->num_floats * sizeof(float), (void *)(base + pos * sizeof(float)));
+            pos += cur_prg->attrib_sizes[i];
+        }
+        glDrawArrays(GL_TRIANGLES, 0, 3 * buf_vbo_num_tris);
+        glBindBuffer(GL_ARRAY_BUFFER, opengl_vbo);
+        gArmDrawUs += now_us() - a;
+        return;
+    }
+#endif
     glBufferData(GL_ARRAY_BUFFER, sizeof(float) * buf_vbo_len, buf_vbo, GL_STREAM_DRAW);
     glDrawArrays(GL_TRIANGLES, 0, 3 * buf_vbo_num_tris);
+#ifdef TARGET_ARM
+    gArmDrawUs += now_us() - a;
+#endif
 }
 
 static void gfx_opengl_init(void) {
@@ -634,6 +691,12 @@ static void gfx_opengl_start_frame(void) {
 
 static void gfx_opengl_end_frame(void) {
 #ifdef TARGET_ARM
+    if (sPerfDetail > 0) {          /* how much of the picture the GPU still had to finish after the CPU was done */
+        double a = now_us();
+        glFinish();
+        gArmFinishUs += now_us() - a;
+    }
+    sRingPos = 0;
     if (rt_on > 0) rt_blit();
 #endif
 }
