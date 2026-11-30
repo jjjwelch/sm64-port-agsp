@@ -82,7 +82,10 @@ static void gfx_opengl_unload_shader(struct ShaderProgram *old_prg) {
     }
 }
 
+static struct ShaderProgram *cur_prg;
+
 static void gfx_opengl_load_shader(struct ShaderProgram *new_prg) {
+    cur_prg = new_prg;
     glUseProgram(new_prg->opengl_program_id);
     gfx_opengl_vertex_array_set_attribs(new_prg);
     gfx_opengl_set_uniforms(new_prg);
@@ -502,8 +505,111 @@ static void gfx_opengl_init(void) {
 static void gfx_opengl_on_resize(void) {
 }
 
+#ifdef TARGET_ARM
+/* ---- off-screen picture at "renderheight" lines, scaled to the screen at the end of the frame (see gfx_arm.c) */
+extern void arm_render_size(int *rw, int *rh, int *dw, int *dh);
+extern int arm_cfg_int(const char *key, int def);
+static GLuint rt_fbo, rt_tex, rt_depth, blit_prog, blit_vbo;
+static int rt_w, rt_h, rt_dw, rt_dh, rt_on = -1;
+
+static GLuint blit_compile(GLenum type, const char *src) {
+    GLuint s = glCreateShader(type);
+    glShaderSource(s, 1, &src, NULL);
+    glCompileShader(s);
+    return s;
+}
+
+static void rt_setup(void) {
+    int rw, rh, dw, dh;
+    GLenum st;
+    arm_render_size(&rw, &rh, &dw, &dh);
+    rt_dw = dw; rt_dh = dh;
+    if (rw >= dw && rh >= dh) { rt_on = 0; return; }
+    if (!blit_prog) {
+        static const float quad[16] = { -1, -1, 0, 0,  1, -1, 1, 0,  -1, 1, 0, 1,  1, 1, 1, 1 };
+        GLuint vs = blit_compile(GL_VERTEX_SHADER, "attribute vec2 aPos; attribute vec2 aUV; varying vec2 vUV;\n"
+                                 "void main() { vUV = aUV; gl_Position = vec4(aPos, 0.0, 1.0); }");
+        GLuint fs = blit_compile(GL_FRAGMENT_SHADER, "precision mediump float; varying vec2 vUV; uniform sampler2D uTex;\n"
+                                 "void main() { gl_FragColor = texture2D(uTex, vUV); }");
+        blit_prog = glCreateProgram();
+        glAttachShader(blit_prog, vs); glAttachShader(blit_prog, fs);
+        glBindAttribLocation(blit_prog, 0, "aPos"); glBindAttribLocation(blit_prog, 1, "aUV");
+        glLinkProgram(blit_prog);
+        glGenBuffers(1, &blit_vbo);
+        glBindBuffer(GL_ARRAY_BUFFER, blit_vbo);
+        glBufferData(GL_ARRAY_BUFFER, sizeof(quad), quad, GL_STATIC_DRAW);
+        glBindBuffer(GL_ARRAY_BUFFER, opengl_vbo);
+    }
+    glGenTextures(1, &rt_tex);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, rt_tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, rw, rh, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, arm_cfg_int("scalefilter", 1) ? GL_LINEAR : GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, arm_cfg_int("scalefilter", 1) ? GL_LINEAR : GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glGenRenderbuffers(1, &rt_depth);
+    glBindRenderbuffer(GL_RENDERBUFFER, rt_depth);
+    glRenderbufferStorage(GL_RENDERBUFFER, 0x81A6 /* DEPTH_COMPONENT24_OES */, rw, rh);
+    glGenFramebuffers(1, &rt_fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, rt_fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, rt_tex, 0);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, rt_depth);
+    st = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    if (st != GL_FRAMEBUFFER_COMPLETE) {            /* no 24-bit depth: 16 */
+        glBindRenderbuffer(GL_RENDERBUFFER, rt_depth);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT16, rw, rh);
+        st = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    }
+    if (st != GL_FRAMEBUFFER_COMPLETE) {
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        rt_on = 0;
+        fprintf(stderr, "video: off-screen picture refused (status 0x%x), drawing at full size\n", (unsigned)st);
+        return;
+    }
+    rt_w = rw; rt_h = rh; rt_on = 1;
+    fprintf(stderr, "video: drawing at %dx%d, scaled to %dx%d\n", rw, rh, dw, dh);
+}
+
+static void rt_blit(void) {
+    GLint tex0 = 0, tex1 = 0;
+    GLboolean depth = glIsEnabled(GL_DEPTH_TEST), blend = glIsEnabled(GL_BLEND), cull = glIsEnabled(GL_CULL_FACE), scis = glIsEnabled(GL_SCISSOR_TEST);
+    GLint vp[4];
+    glGetIntegerv(GL_VIEWPORT, vp);
+    glActiveTexture(GL_TEXTURE1); glGetIntegerv(GL_TEXTURE_BINDING_2D, &tex1);
+    glActiveTexture(GL_TEXTURE0); glGetIntegerv(GL_TEXTURE_BINDING_2D, &tex0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, rt_dw, rt_dh);
+    glDisable(GL_SCISSOR_TEST); glDisable(GL_DEPTH_TEST); glDisable(GL_BLEND); glDisable(GL_CULL_FACE);
+    glUseProgram(blit_prog);
+    glUniform1i(glGetUniformLocation(blit_prog, "uTex"), 0);
+    glBindTexture(GL_TEXTURE_2D, rt_tex);
+    glBindBuffer(GL_ARRAY_BUFFER, blit_vbo);
+    glEnableVertexAttribArray(0); glEnableVertexAttribArray(1);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 16, (void *)0);
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 16, (void *)8);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glDisableVertexAttribArray(0); glDisableVertexAttribArray(1);
+    /* put back what the game's renderer believes is set */
+    glBindBuffer(GL_ARRAY_BUFFER, opengl_vbo);
+    glBindTexture(GL_TEXTURE_2D, tex0);
+    glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, tex1);
+    glActiveTexture(GL_TEXTURE0);
+    if (depth) glEnable(GL_DEPTH_TEST);
+    if (blend) glEnable(GL_BLEND);
+    if (cull) glEnable(GL_CULL_FACE);
+    if (scis) glEnable(GL_SCISSOR_TEST);
+    glViewport(vp[0], vp[1], vp[2], vp[3]);
+    if (cur_prg) gfx_opengl_load_shader(cur_prg);
+}
+#endif
+
 static void gfx_opengl_start_frame(void) {
     frame_count++;
+#ifdef TARGET_ARM
+    if (rt_on < 0) rt_setup();
+    if (rt_on > 0) glBindFramebuffer(GL_FRAMEBUFFER, rt_fbo);
+#endif
 
     glDisable(GL_SCISSOR_TEST);
     glDepthMask(GL_TRUE); // Must be set to clear Z-buffer
@@ -513,6 +619,9 @@ static void gfx_opengl_start_frame(void) {
 }
 
 static void gfx_opengl_end_frame(void) {
+#ifdef TARGET_ARM
+    if (rt_on > 0) rt_blit();
+#endif
 }
 
 static void gfx_opengl_finish_render(void) {

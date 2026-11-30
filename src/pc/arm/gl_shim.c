@@ -8,10 +8,14 @@
 static const char *const sNames[] = {
     "glActiveTexture",
     "glAttachShader",
+    "glBindAttribLocation",
     "glBindBuffer",
+    "glBindFramebuffer",
+    "glBindRenderbuffer",
     "glBindTexture",
     "glBlendFunc",
     "glBufferData",
+    "glCheckFramebufferStatus",
     "glClear",
     "glClearColor",
     "glCompileShader",
@@ -24,14 +28,21 @@ static const char *const sNames[] = {
     "glDrawArrays",
     "glEnable",
     "glEnableVertexAttribArray",
+    "glFramebufferRenderbuffer",
+    "glFramebufferTexture2D",
     "glGenBuffers",
+    "glGenFramebuffers",
+    "glGenRenderbuffers",
     "glGenTextures",
     "glGetAttribLocation",
+    "glGetIntegerv",
     "glGetShaderInfoLog",
     "glGetShaderiv",
     "glGetUniformLocation",
+    "glIsEnabled",
     "glLinkProgram",
     "glPolygonOffset",
+    "glRenderbufferStorage",
     "glScissor",
     "glShaderSource",
     "glTexImage2D",
@@ -62,36 +73,47 @@ void *agsp_gl_resolve(unsigned i)
 __asm__(".arm\n.text\n"
     ".global glActiveTexture\n.type glActiveTexture,%function\nglActiveTexture:\n push {r0-r3,r4,lr}\n mov r0,#0\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
     ".global glAttachShader\n.type glAttachShader,%function\nglAttachShader:\n push {r0-r3,r4,lr}\n mov r0,#1\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
-    ".global glBindBuffer\n.type glBindBuffer,%function\nglBindBuffer:\n push {r0-r3,r4,lr}\n mov r0,#2\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
-    ".global glBindTexture\n.type glBindTexture,%function\nglBindTexture:\n push {r0-r3,r4,lr}\n mov r0,#3\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
-    ".global glBlendFunc\n.type glBlendFunc,%function\nglBlendFunc:\n push {r0-r3,r4,lr}\n mov r0,#4\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
-    ".global glBufferData\n.type glBufferData,%function\nglBufferData:\n push {r0-r3,r4,lr}\n mov r0,#5\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
-    ".global glClear\n.type glClear,%function\nglClear:\n push {r0-r3,r4,lr}\n mov r0,#6\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
-    ".global glClearColor\n.type glClearColor,%function\nglClearColor:\n push {r0-r3,r4,lr}\n mov r0,#7\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
-    ".global glCompileShader\n.type glCompileShader,%function\nglCompileShader:\n push {r0-r3,r4,lr}\n mov r0,#8\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
-    ".global glCreateProgram\n.type glCreateProgram,%function\nglCreateProgram:\n push {r0-r3,r4,lr}\n mov r0,#9\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
-    ".global glCreateShader\n.type glCreateShader,%function\nglCreateShader:\n push {r0-r3,r4,lr}\n mov r0,#10\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
-    ".global glDepthFunc\n.type glDepthFunc,%function\nglDepthFunc:\n push {r0-r3,r4,lr}\n mov r0,#11\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
-    ".global glDepthMask\n.type glDepthMask,%function\nglDepthMask:\n push {r0-r3,r4,lr}\n mov r0,#12\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
-    ".global glDisable\n.type glDisable,%function\nglDisable:\n push {r0-r3,r4,lr}\n mov r0,#13\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
-    ".global glDisableVertexAttribArray\n.type glDisableVertexAttribArray,%function\nglDisableVertexAttribArray:\n push {r0-r3,r4,lr}\n mov r0,#14\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
-    ".global glDrawArrays\n.type glDrawArrays,%function\nglDrawArrays:\n push {r0-r3,r4,lr}\n mov r0,#15\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
-    ".global glEnable\n.type glEnable,%function\nglEnable:\n push {r0-r3,r4,lr}\n mov r0,#16\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
-    ".global glEnableVertexAttribArray\n.type glEnableVertexAttribArray,%function\nglEnableVertexAttribArray:\n push {r0-r3,r4,lr}\n mov r0,#17\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
-    ".global glGenBuffers\n.type glGenBuffers,%function\nglGenBuffers:\n push {r0-r3,r4,lr}\n mov r0,#18\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
-    ".global glGenTextures\n.type glGenTextures,%function\nglGenTextures:\n push {r0-r3,r4,lr}\n mov r0,#19\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
-    ".global glGetAttribLocation\n.type glGetAttribLocation,%function\nglGetAttribLocation:\n push {r0-r3,r4,lr}\n mov r0,#20\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
-    ".global glGetShaderInfoLog\n.type glGetShaderInfoLog,%function\nglGetShaderInfoLog:\n push {r0-r3,r4,lr}\n mov r0,#21\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
-    ".global glGetShaderiv\n.type glGetShaderiv,%function\nglGetShaderiv:\n push {r0-r3,r4,lr}\n mov r0,#22\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
-    ".global glGetUniformLocation\n.type glGetUniformLocation,%function\nglGetUniformLocation:\n push {r0-r3,r4,lr}\n mov r0,#23\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
-    ".global glLinkProgram\n.type glLinkProgram,%function\nglLinkProgram:\n push {r0-r3,r4,lr}\n mov r0,#24\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
-    ".global glPolygonOffset\n.type glPolygonOffset,%function\nglPolygonOffset:\n push {r0-r3,r4,lr}\n mov r0,#25\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
-    ".global glScissor\n.type glScissor,%function\nglScissor:\n push {r0-r3,r4,lr}\n mov r0,#26\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
-    ".global glShaderSource\n.type glShaderSource,%function\nglShaderSource:\n push {r0-r3,r4,lr}\n mov r0,#27\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
-    ".global glTexImage2D\n.type glTexImage2D,%function\nglTexImage2D:\n push {r0-r3,r4,lr}\n mov r0,#28\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
-    ".global glTexParameteri\n.type glTexParameteri,%function\nglTexParameteri:\n push {r0-r3,r4,lr}\n mov r0,#29\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
-    ".global glUniform1i\n.type glUniform1i,%function\nglUniform1i:\n push {r0-r3,r4,lr}\n mov r0,#30\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
-    ".global glUseProgram\n.type glUseProgram,%function\nglUseProgram:\n push {r0-r3,r4,lr}\n mov r0,#31\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
-    ".global glVertexAttribPointer\n.type glVertexAttribPointer,%function\nglVertexAttribPointer:\n push {r0-r3,r4,lr}\n mov r0,#32\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
-    ".global glViewport\n.type glViewport,%function\nglViewport:\n push {r0-r3,r4,lr}\n mov r0,#33\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glBindAttribLocation\n.type glBindAttribLocation,%function\nglBindAttribLocation:\n push {r0-r3,r4,lr}\n mov r0,#2\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glBindBuffer\n.type glBindBuffer,%function\nglBindBuffer:\n push {r0-r3,r4,lr}\n mov r0,#3\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glBindFramebuffer\n.type glBindFramebuffer,%function\nglBindFramebuffer:\n push {r0-r3,r4,lr}\n mov r0,#4\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glBindRenderbuffer\n.type glBindRenderbuffer,%function\nglBindRenderbuffer:\n push {r0-r3,r4,lr}\n mov r0,#5\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glBindTexture\n.type glBindTexture,%function\nglBindTexture:\n push {r0-r3,r4,lr}\n mov r0,#6\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glBlendFunc\n.type glBlendFunc,%function\nglBlendFunc:\n push {r0-r3,r4,lr}\n mov r0,#7\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glBufferData\n.type glBufferData,%function\nglBufferData:\n push {r0-r3,r4,lr}\n mov r0,#8\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glCheckFramebufferStatus\n.type glCheckFramebufferStatus,%function\nglCheckFramebufferStatus:\n push {r0-r3,r4,lr}\n mov r0,#9\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glClear\n.type glClear,%function\nglClear:\n push {r0-r3,r4,lr}\n mov r0,#10\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glClearColor\n.type glClearColor,%function\nglClearColor:\n push {r0-r3,r4,lr}\n mov r0,#11\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glCompileShader\n.type glCompileShader,%function\nglCompileShader:\n push {r0-r3,r4,lr}\n mov r0,#12\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glCreateProgram\n.type glCreateProgram,%function\nglCreateProgram:\n push {r0-r3,r4,lr}\n mov r0,#13\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glCreateShader\n.type glCreateShader,%function\nglCreateShader:\n push {r0-r3,r4,lr}\n mov r0,#14\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glDepthFunc\n.type glDepthFunc,%function\nglDepthFunc:\n push {r0-r3,r4,lr}\n mov r0,#15\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glDepthMask\n.type glDepthMask,%function\nglDepthMask:\n push {r0-r3,r4,lr}\n mov r0,#16\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glDisable\n.type glDisable,%function\nglDisable:\n push {r0-r3,r4,lr}\n mov r0,#17\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glDisableVertexAttribArray\n.type glDisableVertexAttribArray,%function\nglDisableVertexAttribArray:\n push {r0-r3,r4,lr}\n mov r0,#18\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glDrawArrays\n.type glDrawArrays,%function\nglDrawArrays:\n push {r0-r3,r4,lr}\n mov r0,#19\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glEnable\n.type glEnable,%function\nglEnable:\n push {r0-r3,r4,lr}\n mov r0,#20\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glEnableVertexAttribArray\n.type glEnableVertexAttribArray,%function\nglEnableVertexAttribArray:\n push {r0-r3,r4,lr}\n mov r0,#21\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glFramebufferRenderbuffer\n.type glFramebufferRenderbuffer,%function\nglFramebufferRenderbuffer:\n push {r0-r3,r4,lr}\n mov r0,#22\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glFramebufferTexture2D\n.type glFramebufferTexture2D,%function\nglFramebufferTexture2D:\n push {r0-r3,r4,lr}\n mov r0,#23\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glGenBuffers\n.type glGenBuffers,%function\nglGenBuffers:\n push {r0-r3,r4,lr}\n mov r0,#24\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glGenFramebuffers\n.type glGenFramebuffers,%function\nglGenFramebuffers:\n push {r0-r3,r4,lr}\n mov r0,#25\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glGenRenderbuffers\n.type glGenRenderbuffers,%function\nglGenRenderbuffers:\n push {r0-r3,r4,lr}\n mov r0,#26\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glGenTextures\n.type glGenTextures,%function\nglGenTextures:\n push {r0-r3,r4,lr}\n mov r0,#27\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glGetAttribLocation\n.type glGetAttribLocation,%function\nglGetAttribLocation:\n push {r0-r3,r4,lr}\n mov r0,#28\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glGetIntegerv\n.type glGetIntegerv,%function\nglGetIntegerv:\n push {r0-r3,r4,lr}\n mov r0,#29\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glGetShaderInfoLog\n.type glGetShaderInfoLog,%function\nglGetShaderInfoLog:\n push {r0-r3,r4,lr}\n mov r0,#30\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glGetShaderiv\n.type glGetShaderiv,%function\nglGetShaderiv:\n push {r0-r3,r4,lr}\n mov r0,#31\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glGetUniformLocation\n.type glGetUniformLocation,%function\nglGetUniformLocation:\n push {r0-r3,r4,lr}\n mov r0,#32\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glIsEnabled\n.type glIsEnabled,%function\nglIsEnabled:\n push {r0-r3,r4,lr}\n mov r0,#33\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glLinkProgram\n.type glLinkProgram,%function\nglLinkProgram:\n push {r0-r3,r4,lr}\n mov r0,#34\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glPolygonOffset\n.type glPolygonOffset,%function\nglPolygonOffset:\n push {r0-r3,r4,lr}\n mov r0,#35\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glRenderbufferStorage\n.type glRenderbufferStorage,%function\nglRenderbufferStorage:\n push {r0-r3,r4,lr}\n mov r0,#36\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glScissor\n.type glScissor,%function\nglScissor:\n push {r0-r3,r4,lr}\n mov r0,#37\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glShaderSource\n.type glShaderSource,%function\nglShaderSource:\n push {r0-r3,r4,lr}\n mov r0,#38\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glTexImage2D\n.type glTexImage2D,%function\nglTexImage2D:\n push {r0-r3,r4,lr}\n mov r0,#39\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glTexParameteri\n.type glTexParameteri,%function\nglTexParameteri:\n push {r0-r3,r4,lr}\n mov r0,#40\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glUniform1i\n.type glUniform1i,%function\nglUniform1i:\n push {r0-r3,r4,lr}\n mov r0,#41\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glUseProgram\n.type glUseProgram,%function\nglUseProgram:\n push {r0-r3,r4,lr}\n mov r0,#42\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glVertexAttribPointer\n.type glVertexAttribPointer,%function\nglVertexAttribPointer:\n push {r0-r3,r4,lr}\n mov r0,#43\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
+    ".global glViewport\n.type glViewport,%function\nglViewport:\n push {r0-r3,r4,lr}\n mov r0,#44\n bl agsp_gl_resolve\n mov r12,r0\n pop {r0-r3,r4,lr}\n bx r12\n"
 );

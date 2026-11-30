@@ -71,7 +71,22 @@ static void gfx_arm_main_loop(void (*run_one_game_iter)(void)) {
     run_one_game_iter();
 }
 
-static void gfx_arm_get_dimensions(uint32_t *w, uint32_t *h) { *w = width; *h = height; }
+/* The game draws at "renderheight" lines (sm64.ini, default 480) into an off-screen picture that gfx_opengl.c then
+ * scales to the screen: far fewer pixels for the console's GPU to fill than the full 1280x720. */
+void arm_render_size(int *rw, int *rh, int *dw, int *dh) {
+    int h = arm_cfg_int("renderheight", 480);
+    if (h < 120) h = 120;
+    *dw = (int)width; *dh = (int)height;
+    if (h >= (int)height) { *rw = (int)width; *rh = (int)height; return; }
+    *rh = h;
+    *rw = (int)((long)h * width / height) & ~1;
+}
+
+static void gfx_arm_get_dimensions(uint32_t *w, uint32_t *h) {
+    int rw, rh, dw, dh;
+    arm_render_size(&rw, &rh, &dw, &dh);
+    *w = (uint32_t)rw; *h = (uint32_t)rh;
+}
 
 static void gfx_arm_handle_events(void) {
     SDL_Event e;
