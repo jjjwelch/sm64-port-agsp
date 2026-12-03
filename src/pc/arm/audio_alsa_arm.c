@@ -10,6 +10,7 @@
 #include <stddef.h>
 #include <unistd.h>
 #include <time.h>
+#include <pthread.h>
 #include "../audio/audio_api.h"
 #include "arm_platform.h"
 
@@ -82,10 +83,55 @@ static bool audio_alsa_init(void) {
     return true;                        /* keep going silently; play() keeps trying */
 }
 
+/* The sound device is written by its own thread. The game thread only copies into a ring, so a stall in the device
+ * (the 50-90 ms "sound" slow frames in the logs) no longer holds the picture up; the ring is what absorbs it. */
+#define RING_FRAMES 8192
+static int16_t sRing[RING_FRAMES * 2];
+static unsigned sHead, sCount;                  /* frames */
+static pthread_mutex_t sMu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t sData = PTHREAD_COND_INITIALIZER, sSpace = PTHREAD_COND_INITIALIZER;
+static volatile int sDevFill;                   /* frames in the device, as the writer last saw them */
+static int sThread;
+
+static void write_dev(const int16_t *buf, long frames) {
+    long r = p_writei(sPcm, buf, frames);
+    if (r < 0) {
+        p_recover(sPcm, (int)r, 1);
+        r = p_writei(sPcm, buf, frames);
+        if (r < 0) p_recover(sPcm, (int)r, 1);
+    }
+}
+
+static void *writer(void *arg) {
+    static int16_t chunk[544 * 2];
+    (void)arg;
+    for (;;) {
+        unsigned n, i;
+        long d = 0;
+        pthread_mutex_lock(&sMu);
+        while (sCount == 0) pthread_cond_wait(&sData, &sMu);
+        n = sCount > 544 ? 544 : sCount;
+        for (i = 0; i < n; i++) {
+            unsigned k = (sHead + i) % RING_FRAMES;
+            chunk[i * 2] = sRing[k * 2]; chunk[i * 2 + 1] = sRing[k * 2 + 1];
+        }
+        sHead = (sHead + n) % RING_FRAMES; sCount -= n;
+        pthread_cond_signal(&sSpace);
+        pthread_mutex_unlock(&sMu);
+        if (sPcm) {
+            write_dev(chunk, (long)n);
+            sDevFill = (p_delay && p_delay(sPcm, &d) >= 0 && d > 0) ? (int)d : 0;
+        }
+    }
+    return NULL;
+}
+
 static int audio_alsa_buffered(void) {
-    long d = 0;
-    if (!sPcm || !p_delay || p_delay(sPcm, &d) < 0 || d < 0) return 0;
-    return (int)d;
+    int n;
+    pthread_mutex_lock(&sMu);
+    n = (int)sCount;
+    pthread_mutex_unlock(&sMu);
+    return n + sDevFill;
 }
 
 static int audio_alsa_get_desired_buffered(void) {
@@ -93,18 +139,35 @@ static int audio_alsa_get_desired_buffered(void) {
 }
 
 static void audio_alsa_play(const uint8_t *buf, size_t len) {
-    long frames = (long)(len / 4), r;
+    unsigned frames = (unsigned)(len / 4), i;
+    const int16_t *src = (const int16_t *)buf;
     if (!sPcm) {
         uint64_t now = arm_now_ms();
         if (now >= sNextTry) { sNextTry = now + 1000; try_open(); }
         if (!sPcm) { usleep(len / 4 * 1000000 / 32000); return; }       /* no device: keep the game's pace */
     }
-    r = p_writei(sPcm, buf, frames);
-    if (r < 0) {
-        p_recover(sPcm, (int)r, 1);
-        r = p_writei(sPcm, buf, frames);
-        if (r < 0) p_recover(sPcm, (int)r, 1);
+    if (!sThread) {
+        pthread_t t;
+        sThread = 1;
+        if (pthread_create(&t, NULL, writer, NULL) == 0) pthread_detach(t);
+        else sThread = -1;
     }
+    if (sThread < 0) { write_dev(src, (long)frames); return; }
+    pthread_mutex_lock(&sMu);
+    while (RING_FRAMES - sCount < frames) {         /* full: the device is far behind; wait for it */
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        ts.tv_nsec += 100000000;
+        if (ts.tv_nsec >= 1000000000) { ts.tv_sec++; ts.tv_nsec -= 1000000000; }
+        if (pthread_cond_timedwait(&sSpace, &sMu, &ts) != 0) { sHead = 0; sCount = 0; break; }
+    }
+    for (i = 0; i < frames; i++) {
+        unsigned k = (sHead + sCount + i) % RING_FRAMES;
+        sRing[k * 2] = src[i * 2]; sRing[k * 2 + 1] = src[i * 2 + 1];
+    }
+    sCount += frames;
+    pthread_cond_signal(&sData);
+    pthread_mutex_unlock(&sMu);
 }
 
 struct AudioAPI audio_alsa = { audio_alsa_init, audio_alsa_buffered, audio_alsa_get_desired_buffered, audio_alsa_play };
