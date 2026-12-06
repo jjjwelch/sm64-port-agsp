@@ -1669,9 +1669,15 @@ void gfx_init(struct GfxWindowManagerAPI *wapi, struct GfxRenderingAPI *rapi, co
         0x0920038d,
         0x09200045
     };
+#ifdef TARGET_ARM
+    sShaderWarm = 1; /* these are built on purpose at start: not "during play", and not written to shaders.txt */
+#endif
     for (size_t i = 0; i < sizeof(precomp_shaders) / sizeof(uint32_t); i++) {
         gfx_lookup_or_create_shader_program(precomp_shaders[i]);
     }
+#ifdef TARGET_ARM
+    sShaderWarm = 0;
+#endif
 #ifdef TARGET_ARM
     {   /* the shaders earlier sessions needed during play (shaders.txt, one hex number a line) */
         FILE *f = fopen("shaders.txt", "r");
