@@ -77,6 +77,8 @@ void* TS_GL_GetProcAddress(const char* n) { void* f = (void*)E(eglGetProcAddress
     if (!strcmp(n, "glDrawArrays")) { rDA = f; return wDA; } if (!strcmp(n, "glDrawElements")) { rDE = f; return wDE; } if (!strcmp(n, "glClear")) { rCl = f; return wCl; } return f; }
 void T_no_swap(SDL_Window* w) {}
 /* the game's side */
+extern void create_next_audio_buffer(short*, unsigned);
+void T_create_next_audio_buffer(short* s, unsigned n) { static FILE* f; static int in; create_next_audio_buffer(s, n); if (!in) { in = 1; if (getenv("SM_WAV")) f = fopen(getenv("SM_WAV"), "wb"); } if (f) fwrite(s, 4, n, f); }
 extern short gCurrActNum, gCurrSaveFileNum, gCurrLevelNum;
 extern int lvl_intro_update(short arg, int unused);
 extern void initiate_warp(short level, short area, short node, int arg); extern void fade_into_special_warp(unsigned arg, unsigned color);
@@ -85,9 +87,15 @@ int T_lvl_intro_update(short arg, int unused) {
     const char *l = getenv("SM_LEVEL");
     if (l && arg == 1) { gCurrActNum = getenv("SM_ACT") ? atoi(getenv("SM_ACT")) : 1; gCurrSaveFileNum = getenv("SM_FILE") ? atoi(getenv("SM_FILE")) : 1; save_file_set_flags(getenv("SM_FLAGS") ? strtoul(getenv("SM_FLAGS"), 0, 16) : 0xe); /* a file that is there, so no opening scene; the three cap switches */ return atoi(l); }
     return lvl_intro_update(arg, unused); }
+extern void change_area(int); extern char* gMarioState; extern void* gCurrentArea;
 void TS_prof(int);
-static void warps(void) { static char *p; static int in; int f, l, a, n; if (!in) { in = 1; p = getenv("SM_WARP"); }
-    if (p && sscanf(p, "%d:%d:%d:%d", &f, &l, &a, &n) == 4 && gTestSwaps >= f) { fprintf(stderr, "warp to %d area %d node %d at %d\n", l, a, n, gTestSwaps); initiate_warp(l, a, n, 0); fade_into_special_warp(0, 0); p = strchr(p, ' '); if (p) p++; } }
+/* SM_CAP=bits: at frame 330 he has those caps on (2 vanish, 4 metal, 8 wing) for ten seconds */
+static void caps(void) { const char* c = getenv("SM_CAP"); if (c && gTestSwaps == 330) { *(unsigned*)(gMarioState + 4) |= strtoul(c, 0, 16); *(unsigned short*)(gMarioState + 0xB6) = 300; } }
+/* SM_OP="frame:op": that warp (WARP_OP_*: 21 the credits) happens then */
+extern short level_trigger_warp(char*, int);
+static void ops(void) { int f, o; const char* c = getenv("SM_OP"); if (c && sscanf(c, "%d:%d", &f, &o) == 2 && gTestSwaps == f) level_trigger_warp(gMarioState, o); }
+static void warps(void) { caps(); ops(); static char *p; static int in; int f, l, a, n; if (!in) { in = 1; p = getenv("SM_WARP"); }
+    if (p && sscanf(p, "%d:%d:%d:%d", &f, &l, &a, &n) == 4 && gTestSwaps >= f) { fprintf(stderr, "warp to %d area %d node %d at %d\n", l, a, n, gTestSwaps); if (n) { initiate_warp(l, a, n, 0); fade_into_special_warp(0, 0); } else { /* node 0: at once, where he stands */ change_area(a); *(void**)(gMarioState + 0x90) = gCurrentArea; } p = strchr(p, ' '); if (p) p++; } }
 void TS_GL_SwapWindow(SDL_Window* w) {
     setup(); warps(); TS_prof(gTestSwaps);
     if (every && gTestSwaps >= from && gTestSwaps <= to && (gTestSwaps - from) % every == 0) {

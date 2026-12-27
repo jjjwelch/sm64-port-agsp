@@ -17,6 +17,7 @@ for o in listed:
     red = []
     if re.search(r"(gfx_arm|controller_arm|gl_shim|hold_screen)\.o$", p): red = sum([["--redefine-sym", "SDL_%s=TS_%s" % (x, x)] for x in names], [])
     if p.endswith("hold_screen.o"): red[red.index("SDL_GL_SwapWindow=TS_GL_SwapWindow")] = "SDL_GL_SwapWindow=T_no_swap"      # (LOADING and black: not frames)
+    if p.endswith("pc_main.o"): red = ["--redefine-sym", "create_next_audio_buffer=T_create_next_audio_buffer"]
     if p.endswith("levels/intro/script.o"): red = ["--redefine-sym", "lvl_intro_update=T_lvl_intro_update"]
     if red:
         n = os.path.join(W, os.path.basename(os.path.dirname(p)) + "_" + os.path.basename(p)); subprocess.check_call(["arm-linux-gnueabihf-objcopy"] + red + [p, n]); p = n

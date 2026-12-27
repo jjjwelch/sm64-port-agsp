@@ -228,6 +228,14 @@ void aInterleaveImpl(uint16_t left, uint16_t right) {
     int16_t *l = BUF_S16(left);
     int16_t *r = BUF_S16(right);
     int16_t *d = BUF_S16(rspa.out);
+#if HAS_NEON
+    for (; count > 0; count--, l += 8, r += 8, d += 16) {
+        int16x8x2_t x;
+        x.val[0] = vld1q_s16(l);
+        x.val[1] = vld1q_s16(r);
+        vst2q_s16(d, x);
+    }
+#endif
     while (count > 0) {
         int16_t l0 = *l++;
         int16_t l1 = *l++;

@@ -310,6 +310,7 @@ struct Program {
     float hSt[4], hPrim[4], hEnv[4], hFog[4], hNoise[4];
     Program *next;
 };
+static struct { Program *p; int depth, blend; int16_t vp[4], sc[4]; } gl = { NULL, -1, -1, { -1, -1, -1, -1 }, { -1, -1, -1, -1 } };   /* as GL has it */
 static Material sMat[128];
 static int sMatN, sWarm;
 static Program *sPrograms;
@@ -447,6 +448,7 @@ static Program *build(uint32_t cc, uint32_t flags, unsigned kinds) {
     p->uNoise = glGetUniformLocation(p->id, "uNoise");
     memset(p->hSt, 0x7F, sizeof(p->hSt) * 5);
     glUseProgram(p->id);
+    gl.p = p;
     for (k = 0; k < 3; k++) { char nm[8]; sprintf(nm, "uTex%d", k); l = glGetUniformLocation(p->id, nm); if (l >= 0) glUniform1i(l, k); }
     p->next = sPrograms;
     sPrograms = p;
@@ -523,7 +525,6 @@ static Program *program(Material *m) {
 /* ------------------------------------------------------------------------------------------------ GL */
 static GLuint fbo, fboTex, noiseTex, blitPrg;
 static int picW, picH, scrW, scrH, sDiscard, sFrame, sBegun;
-static struct { Program *p; int depth, blend; int16_t vp[4], sc[4]; } gl = { NULL, -1, -1, { -1, -1, -1, -1 }, { -1, -1, -1, -1 } };
 extern void glDiscardFramebufferEXT(GLenum, GLsizei, const GLenum *);
 
 static void set_depth(int d) {
@@ -607,8 +608,8 @@ static void submit(int last) {
         if (dump && sFrame == dump)
             for (i = 0; i < nDraws; i++) {
                 const NState *s = &nDraw[i].s;
-                fprintf(stderr, "draw %3u: %4u tris cc %08x %x tex %u depth %x blend %d st %.4f %.4f %.3f %.3f prim %.2f %.2f %.2f %.2f env %.2f %.2f %.2f %.2f vp %d %d %d %d\n", (unsigned)i, (unsigned)nDraw[i].count / 3, (unsigned)s->prg->cc,
-                        (unsigned)s->prg->flags, (unsigned)s->tex[0], s->depth, s->blend, s->st[0], s->st[1], s->st[2], s->st[3], s->prim[0], s->prim[1], s->prim[2], s->prim[3], s->env[0], s->env[1], s->env[2], s->env[3], s->vp[0], s->vp[1], s->vp[2], s->vp[3]);
+                fprintf(stderr, "draw %3u: %4u tris cc %08x %x tex %u depth %x blend %d st %.4f %.4f %.3f %.3f prim %.2f %.2f %.2f %.2f env %.2f %.2f %.2f %.2f vp %d %d %d %d sc %d %d %d %d\n", (unsigned)i, (unsigned)nDraw[i].count / 3, (unsigned)s->prg->cc,
+                        (unsigned)s->prg->flags, (unsigned)s->tex[0], s->depth, s->blend, s->st[0], s->st[1], s->st[2], s->st[3], s->prim[0], s->prim[1], s->prim[2], s->prim[3], s->env[0], s->env[1], s->env[2], s->env[3], s->vp[0], s->vp[1], s->vp[2], s->vp[3], s->sc[0], s->sc[1], s->sc[2], s->sc[3]);
             }
     }
     atlas_update();
@@ -1115,7 +1116,7 @@ bool gfx_native_init(void) {
     glEnableVertexAttribArray(2);
     {
         const char *e = (const char *)glGetString(GL_EXTENSIONS);
-        sDiscard = fbo && e && strstr(e, "GL_EXT_discard_framebuffer") != NULL && arm_cfg_int("discard", 1);
+        sDiscard = fbo && e && strstr(e, "GL_EXT_discard_framebuffer") != NULL && arm_cfg_int("discard", 0);
     }
     activeUnit = -1;
     {   /* what the vanish cap and the like are see-through with: half the cells on, half off */
@@ -1130,7 +1131,7 @@ bool gfx_native_init(void) {
     }
     if (fbo) {
         const GLuint v = compile(GL_VERTEX_SHADER, "attribute vec4 aPos; attribute vec2 aUv; varying vec2 vUv;\nvoid main() { vUv = aUv; gl_Position = aPos; }");
-        const GLuint fr = compile(GL_FRAGMENT_SHADER, "precision mediump float; varying vec2 vUv; uniform sampler2D uTex0;\nvoid main() { gl_FragColor = texture2D(uTex0, vUv); }");
+        const GLuint fr = compile(GL_FRAGMENT_SHADER, "precision mediump float; varying vec2 vUv; uniform sampler2D uTex0;\nvoid main() { gl_FragColor = vec4(texture2D(uTex0, vUv).rgb, 1.0); }");
         blitPrg = glCreateProgram();
         glAttachShader(blitPrg, v);
         glAttachShader(blitPrg, fr);
@@ -1147,7 +1148,7 @@ bool gfx_native_init(void) {
     if (f) fclose(f);
     sWarm = 0;
     gNativeGfx = 1;
-    arm_log("video: native drawing, picture %dx%d on %dx%d, %d shaders built in %.0f ms%s\n", picW, picH, scrW, scrH, n, (now_us() - t0) / 1000, sDiscard ? "" : ", no discard");
+    arm_log("video: native drawing, picture %dx%d on %dx%d, %d shaders built in %.0f ms\n", picW, picH, scrW, scrH, n, (now_us() - t0) / 1000);
     return true;
 }
 #endif
