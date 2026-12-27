@@ -134,13 +134,10 @@ static void load_maps(void) {
             }
         }
         parse_text(buf);
-        arm_log("pad: buttons.txt loaded (%d bytes)\n", (int)n);
-    } else {
-        arm_log("pad: no buttons.txt, built-in layout\n");
     }
 }
 
-typedef struct { SDL_GameController *gc; SDL_Joystick *js; int kind; int idx; uint32_t prev; } Src;
+typedef struct { SDL_GameController *gc; SDL_Joystick *js; int kind; } Src;
 static Src sSrc[MAXSRC];
 static int sSrcN, sFrame = -1, sLastN = -1;
 
@@ -164,23 +161,11 @@ static void rescan(void) {
     for (i = 0; i < n && sSrcN < MAXSRC; i++) {
         Src *s = &sSrc[sSrcN];
         memset(s, 0, sizeof(*s));
-        s->idx = i;
         s->kind = is_stock(i) ? K_CONSOLE : (SDL_JoystickGetDeviceVendor(i) == 0x054c ? K_PS4 : K_PAD);
         if (SDL_IsGameController(i)) s->gc = SDL_GameControllerOpen(i);
         if (s->gc) s->js = SDL_GameControllerGetJoystick(s->gc);
         else s->js = SDL_JoystickOpen(i);
         if (s->js) sSrcN++;
-    }
-    arm_log("pad: %d joystick(s) seen\n", n);
-    for (i = 0; i < n; i++) {
-        SDL_Joystick *j = NULL;
-        int k;
-        for (k = 0; k < sSrcN; k++) if (sSrc[k].idx == i) j = sSrc[k].js;
-        arm_log("pad: #%d \"%s\" %04x:%04x gamecontroller=%d section=[%s] buttons=%d axes=%d hats=%d\n", i,
-                SDL_JoystickNameForIndex(i) ? SDL_JoystickNameForIndex(i) : "?", SDL_JoystickGetDeviceVendor(i), SDL_JoystickGetDeviceProduct(i),
-                SDL_IsGameController(i) ? 1 : 0,
-                is_stock(i) ? "console" : (SDL_JoystickGetDeviceVendor(i) == 0x054c ? "ps4" : "pad"),
-                j ? SDL_JoystickNumButtons(j) : 0, j ? SDL_JoystickNumAxes(j) : 0, j ? SDL_JoystickNumHats(j) : 0);
     }
 }
 
@@ -274,19 +259,6 @@ static void src_stick(const Src *s, int mode, int *x, int *y) {
     stick_xy(s, mode == ST_RIGHT, x, y);
 }
 
-/* debug: log the first buttons pressed on each pad (numbers as buttons.txt calls them) */
-static void log_presses(Src *s) {
-    static int budget = 120;
-    uint32_t now = 0;
-    int i, nb;
-    if (!s->js || budget <= 0) return;
-    nb = SDL_JoystickNumButtons(s->js);
-    for (i = 0; i < nb && i < 32; i++) if (SDL_JoystickGetButton(s->js, i)) now |= 1u << i;
-    for (i = 0; i < nb && i < 32; i++)
-        if (((now ^ s->prev) >> i) & 1) { arm_log("pad: #%d button j%d %s\n", s->idx, i, ((now >> i) & 1) ? "down" : "up"); budget--; }
-    s->prev = now;
-}
-
 static void controller_arm_read(OSContPad *pad) {
     int k, a;
     int lx = 0, ly = 0, rx = 0, ry = 0, have = 0;
@@ -303,7 +275,6 @@ static void controller_arm_read(OSContPad *pad) {
         const Map *m = &sMap[s->kind];
         int x, y;
         if (s->gc && SDL_GameControllerGetButton(s->gc, SDL_CONTROLLER_BUTTON_GUIDE)) arm_pad_guide_ms = arm_now_ms();
-        log_presses(s);
         for (a = 0; a < NACT; a++)
             if (list_down(s, &m->act[a])) pad->button |= sActs[a].mask;
         src_stick(s, m->stick, &x, &y);

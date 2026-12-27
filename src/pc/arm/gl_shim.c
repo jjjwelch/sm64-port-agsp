@@ -74,7 +74,7 @@ void *agsp_gl_resolve(unsigned i)
     f = SDL_GL_GetProcAddress(sNames[i]);
     if (!f) f = dlsym(RTLD_DEFAULT, sNames[i]);
     for (int k = 0; libs[k] && !f; k++) { void *h = dlopen(libs[k], RTLD_NOW | RTLD_GLOBAL); if (h) f = dlsym(h, sNames[i]); }
-    if (!f) { fprintf(stderr, "gl: %s not found\n", sNames[i]); f = (void *)missing_call; }
+    if (!f) f = (void *)missing_call;
     sFn[i] = f;
     return f;
 }

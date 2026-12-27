@@ -35,16 +35,6 @@
 #define UNLIKELY(x) __builtin_expect(!!(x), 0)
 
 int gNativeGfx;
-extern int gArmDraws, gArmTris, gArmTexUploads, gArmShaders, gArmNewShaders;
-extern double gArmDrawUs, gArmTexUs, gArmFinishUs;
-int gArmVerts;
-
-static double now_us(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return ts.tv_sec * 1e6 + ts.tv_nsec / 1e3;
-}
-
 /* ------------------------------------------------------------------------------------------------ what is noted down while the list is read */
 typedef struct {
     float x, y, z, w, u, v;
@@ -182,14 +172,11 @@ static GLenum wrap_of(unsigned cm) { return cm & G_TX_CLAMP ? GL_CLAMP_TO_EDGE :
 
 static void upload(Tex *t) {
     GLenum fmt, type;
-    const double t0 = now_us();
     const void *px = decode(t, &fmt, &type, 0);
     if (!t->id) glGenTextures(1, &t->id);
     bind_tex_params(t->id, t->mode >> 4, wrap_of(t->mode & 3), wrap_of(t->mode >> 2 & 3));
     glTexImage2D(GL_TEXTURE_2D, 0, fmt, t->w, t->h, 0, fmt, type, px);
     sTexBytes += (unsigned)t->w * t->h * (type != GL_UNSIGNED_BYTE ? 2 : fmt == GL_RGBA ? 4 : fmt == GL_LUMINANCE ? 1 : 2);
-    gArmTexUploads++;
-    gArmTexUs += now_us() - t0;
 }
 
 /* what tile `t` was loaded with. The game's textures are parts of the program and never change; one that is somewhere else (made while the
@@ -277,12 +264,9 @@ static void atlas_update(void) {        /* what is new in them, in one piece */
     for (i = 0; i < 2; i++) {
         struct Atlas *A = &sAtlas[i];
         if (A->px && A->y1 > A->y0) {
-            const double t0 = now_us();
             bind_tex(0, A->id);
             glTexSubImage2D(GL_TEXTURE_2D, 0, 0, A->y0, AW, A->y1 - A->y0, GL_RGBA, GL_UNSIGNED_BYTE, A->px + A->y0 * AW);
             A->y0 = AH; A->y1 = 0;
-            gArmTexUploads++;
-            gArmTexUs += now_us() - t0;
         }
     }
 }
@@ -312,7 +296,7 @@ struct Program {
 };
 static struct { Program *p; int depth, blend; int16_t vp[4], sc[4]; } gl = { NULL, -1, -1, { -1, -1, -1, -1 }, { -1, -1, -1, -1 } };   /* as GL has it */
 static Material sMat[128];
-static int sMatN, sWarm;
+static int sMatN;
 static Program *sPrograms;
 
 typedef struct { char s[300]; int k; } Val;     /* k 0 or 1: that, whatever the pixel; -1: s */
@@ -377,7 +361,7 @@ static GLuint compile(GLenum type, const char *src) {
     if (!ok) {
         char log[1024] = "";
         glGetShaderInfoLog(s, sizeof(log) - 1, NULL, log);
-        arm_log("shader: %s\n%s\n", log, src);
+        fprintf(stderr, "shader: %s\n%s\n", log, src);
         arm_exit_now();
     }
     return s;
@@ -385,7 +369,6 @@ static GLuint compile(GLenum type, const char *src) {
 
 static Program *build(uint32_t cc, uint32_t flags, unsigned kinds) {
     static char vs[2048], fs[4096], body[2048];
-    const double t0 = now_us();
     int over = 0, overA = 0, k, n = 0;
     Program *p;
     Val c, a = val(1, NULL);
@@ -452,15 +435,7 @@ static Program *build(uint32_t cc, uint32_t flags, unsigned kinds) {
     for (k = 0; k < 3; k++) { char nm[8]; sprintf(nm, "uTex%d", k); l = glGetUniformLocation(p->id, nm); if (l >= 0) glUniform1i(l, k); }
     p->next = sPrograms;
     sPrograms = p;
-    if (!sWarm) { gArmNewShaders++; arm_log("shader: %08x %x %02x built during play, %.0f ms\n", (unsigned)cc, (unsigned)flags, kinds, (now_us() - t0) / 1000); }
-    if (getenv("SM_SHADERS")) fprintf(stderr, "=== %08x %x %02x\n%s\n", (unsigned)cc, (unsigned)flags, kinds, fs);
     return p;
-}
-
-/* met in the middle of play: written down, so the next start builds it up front */
-static void remember(uint32_t cc, uint32_t flags, unsigned kinds) {
-    FILE *f = fopen("nshaders.txt", "a");
-    if (f) { fprintf(f, "%08x %x %02x\n", (unsigned)cc, (unsigned)flags, kinds); fclose(f); }
 }
 
 static int item_of(int v, int field, int alpha) {
@@ -514,18 +489,14 @@ static Program *program(Material *m) {
     int i;
     for (i = 0; i < m->n; i++) if (m->v[i].kinds == kinds) return m->v[i].p;
     for (p = sPrograms; p; p = p->next) if (p->cc == m->cc && p->flags == m->flags && p->kinds == kinds) break;
-    if (!p) {                           /* the one that takes its 0s and 1s as they come will do until the next start */
-        remember(m->cc, m->flags, kinds);
-        p = build(m->cc, m->flags, 0);
-    }
+    if (!p) p = build(m->cc, m->flags, 0);      /* the one that takes its 0s and 1s as they come */
     if (m->n < 24) { m->v[m->n].kinds = kinds; m->v[m->n++].p = p; }
     return p;
 }
 
 /* ------------------------------------------------------------------------------------------------ GL */
 static GLuint fbo, fboTex, noiseTex, blitPrg;
-static int picW, picH, scrW, scrH, sDiscard, sFrame, sBegun;
-extern void glDiscardFramebufferEXT(GLenum, GLsizei, const GLenum *);
+static int picW, picH, scrW, scrH, sFrame, sBegun;
 
 static void set_depth(int d) {
     const int x = gl.depth < 0 ? 7 : gl.depth ^ d;
@@ -557,7 +528,6 @@ static void submit(int last) {
     static unsigned next;
     static float noise[4];
     const unsigned k = next++ & 7;
-    const double t0 = now_us();
     const uint16_t *idx = nIdx;
     const uint32_t blitV = nv;
     uint32_t i, first = 0;
@@ -602,22 +572,12 @@ static void submit(int last) {
         glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(NVtx), (const void *)offsetof(NVtx, u));
         glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(NVtx), (const void *)offsetof(NVtx, c));
     }
-    {   /* for tests: one frame's draws, listed */
-        static int dump = -1;
-        if (dump < 0) dump = getenv("SM_DRAWS") ? atoi(getenv("SM_DRAWS")) : 0;
-        if (dump && sFrame == dump)
-            for (i = 0; i < nDraws; i++) {
-                const NState *s = &nDraw[i].s;
-                fprintf(stderr, "draw %3u: %4u tris cc %08x %x tex %u depth %x blend %d st %.4f %.4f %.3f %.3f prim %.2f %.2f %.2f %.2f env %.2f %.2f %.2f %.2f vp %d %d %d %d sc %d %d %d %d\n", (unsigned)i, (unsigned)nDraw[i].count / 3, (unsigned)s->prg->cc,
-                        (unsigned)s->prg->flags, (unsigned)s->tex[0], s->depth, s->blend, s->st[0], s->st[1], s->st[2], s->st[3], s->prim[0], s->prim[1], s->prim[2], s->prim[3], s->env[0], s->env[1], s->env[2], s->env[3], s->vp[0], s->vp[1], s->vp[2], s->vp[3], s->sc[0], s->sc[1], s->sc[2], s->sc[3]);
-            }
-    }
     atlas_update();
     for (i = 0; i < nDraws; i++) {
         const NState *s = &nDraw[i].s;
         Program *p = s->prg;
         if (nDraw[i].count == 0) continue;
-        if (p != gl.p) { gl.p = p; glUseProgram(p->id); gArmShaders++; }
+        if (p != gl.p) { gl.p = p; glUseProgram(p->id); }
         if (p->reads[0]) bind_tex(0, s->tex[0]);
         if (p->reads[1]) bind_tex(1, s->tex[1]);
         vec4(p->uSt, p->hSt, s->st);
@@ -636,14 +596,8 @@ static void submit(int last) {
         set_depth(s->depth);
         glDrawElements(GL_TRIANGLES, (GLsizei)nDraw[i].count, GL_UNSIGNED_SHORT, (const void *)(uintptr_t)(first * 2));
         first += nDraw[i].count;
-        gArmDraws++;
     }
     if (last && fbo) {
-        if (arm_cfg_int("perfdetail", 0)) { const double a = now_us(); glFinish(); gArmFinishUs += now_us() - a; }
-        if (sDiscard) {                 /* the picture's depth isn't needed again: the GPU needn't write it out */
-            static const GLenum what = GL_DEPTH_ATTACHMENT;
-            glDiscardFramebufferEXT(GL_FRAMEBUFFER, 1, &what);
-        }
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         glDisable(GL_SCISSOR_TEST);
         set_depth(2);
@@ -656,17 +610,14 @@ static void submit(int last) {
         bind_tex(0, fboTex);
         glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, (const void *)(uintptr_t)(ni * 2));
     }
-    gArmTris += ni / 3;
-    gArmVerts += nv;
     nv = ni = nDraws = nRuns = 0;
     nMerged = 0;
     nGen++;
     dirty = 1;
-    gArmDrawUs += now_us() - t0;
 }
 
 /* ------------------------------------------------------------------------------------------------ the triangles */
-static int atlasOn, sNoAtlas, sUseAtlas;        /* the state's texture is in the atlas; not for this one; sm64.ini atlas */
+static int atlasOn, sNoAtlas, sUseAtlas;        /* the state's texture is in the atlas; not for this one; there is one */
 static float aSt[4], aW, aH, aX, aY;
 /* what the triangles after this are drawn with */
 static void set_state(void) {
@@ -1092,10 +1043,7 @@ static const struct { uint32_t cc; uint8_t flags, kinds; } kShaders[] = {
 };
 
 bool gfx_native_init(void) {
-    double t0 = now_us();
-    unsigned i, a, b, c;
-    int n = 0;
-    FILE *f;
+    unsigned i;
     if (!arm_cfg_int("native", 1)) return false;
     nVtx = malloc(sizeof(NVtx) * (MAX_NV + 4));
     nIdx = malloc(2 * (MAX_NI + 6));
@@ -1103,8 +1051,7 @@ bool gfx_native_init(void) {
     nDraw = malloc(sizeof(NDraw) * MAX_DRAWS);
     nRun = malloc(sizeof(NRun) * MAX_RUNS);
     if (!nVtx || !nIdx || !nIdx2 || !nDraw || !nRun) return false;
-    sSort = arm_cfg_int("sortdraws", 1);
-    sUseAtlas = arm_cfg_int("atlas", 1);
+    sSort = sUseAtlas = 1;
     arm_rt_setup(&fbo, &fboTex, &picW, &picH, &scrW, &scrH, &rtSx);
     glDepthFunc(GL_LEQUAL);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -1114,10 +1061,6 @@ bool gfx_native_init(void) {
     glEnableVertexAttribArray(0);
     glEnableVertexAttribArray(1);
     glEnableVertexAttribArray(2);
-    {
-        const char *e = (const char *)glGetString(GL_EXTENSIONS);
-        sDiscard = fbo && e && strstr(e, "GL_EXT_discard_framebuffer") != NULL && arm_cfg_int("discard", 0);
-    }
     activeUnit = -1;
     {   /* what the vanish cap and the like are see-through with: half the cells on, half off */
         static uint8_t px[64 * 64];
@@ -1141,14 +1084,8 @@ bool gfx_native_init(void) {
         glUseProgram(blitPrg);
         glUniform1i(glGetUniformLocation(blitPrg, "uTex0"), 0);
     }
-    sWarm = 1;
-    for (i = 0; i < sizeof(kShaders) / sizeof(kShaders[0]); i++) if (kShaders[i].flags != 0xFF) { build(kShaders[i].cc, kShaders[i].flags, kShaders[i].kinds); n++; }
-    f = fopen("nshaders.txt", "r");
-    while (f && fscanf(f, "%x %x %x", &a, &b, &c) == 3) { build(a, b, c); n++; }
-    if (f) fclose(f);
-    sWarm = 0;
+    for (i = 0; i < sizeof(kShaders) / sizeof(kShaders[0]); i++) build(kShaders[i].cc, kShaders[i].flags, kShaders[i].kinds);
     gNativeGfx = 1;
-    arm_log("video: native drawing, picture %dx%d on %dx%d, %d shaders built in %.0f ms\n", picW, picH, scrW, scrH, n, (now_us() - t0) / 1000);
     return true;
 }
 #endif

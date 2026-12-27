@@ -32,7 +32,7 @@ static void gfx_arm_init(const char *game_name, bool start_in_fullscreen) {
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER | SDL_INIT_EVENTS) != 0) {
-        arm_log("video: SDL_Init failed: %s\n", SDL_GetError());
+        fprintf(stderr, "video: SDL_Init failed: %s\n", SDL_GetError());
         arm_exit_now();
     }
     if (SDL_GL_LoadLibrary("libmali.so.1") != 0) SDL_GL_LoadLibrary(NULL);
@@ -45,21 +45,17 @@ static void gfx_arm_init(const char *game_name, bool start_in_fullscreen) {
     SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8);
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
     if (SDL_GetDesktopDisplayMode(0, &dm) != 0) { dm.w = 640; dm.h = 480; dm.refresh_rate = 60; }
-    arm_log("video: display %dx%d @ %d Hz\n", dm.w, dm.h, dm.refresh_rate);
     wnd = SDL_CreateWindow(game_name, 0, 0, dm.w, dm.h, SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN | SDL_WINDOW_SHOWN);
-    if (!wnd) { arm_log("video: window failed: %s\n", SDL_GetError()); arm_exit_now(); }
+    if (!wnd) { fprintf(stderr, "video: window failed: %s\n", SDL_GetError()); arm_exit_now(); }
     ctx = SDL_GL_CreateContext(wnd);
-    if (!ctx) { arm_log("video: GL context failed: %s\n", SDL_GetError()); arm_exit_now(); }
+    if (!ctx) { fprintf(stderr, "video: GL context failed: %s\n", SDL_GetError()); arm_exit_now(); }
     {
         int w, h;
         SDL_GL_GetDrawableSize(wnd, &w, &h);
         width = w; height = h;
-        arm_log("video: drawable %dx%d\n", w, h);
     }
     swap_interval = arm_cfg_int("vsync", 1);
-    if (SDL_GL_SetSwapInterval(swap_interval) != 0) { arm_log("video: swap interval %d refused: %s\n", swap_interval, SDL_GetError()); swap_interval = 0; }
-    arm_log("video: vsync=%d (asked %d)\n", SDL_GL_GetSwapInterval(), arm_cfg_int("vsync", 1));
-    arm_log("video: %s / %s\n", "GLES2", "ready");
+    if (SDL_GL_SetSwapInterval(swap_interval) != 0) swap_interval = 0;
     SDL_ShowCursor(SDL_DISABLE);
     arm_show_loading(wnd, width, height);
     frame_ms = 33;
@@ -77,10 +73,10 @@ static void gfx_arm_main_loop(void (*run_one_game_iter)(void)) {
     run_one_game_iter();
 }
 
-/* The game draws at "renderheight" lines (sm64.ini, default 480) into an off-screen picture that gfx_opengl.c then
+/* The game draws at "renderheight" lines (sm64.ini) into an off-screen picture that gfx_opengl.c then
  * scales to the screen: far fewer pixels for the console's GPU to fill than the full 1280x720. */
 void arm_render_size(int *rw, int *rh, int *dw, int *dh) {
-    int h = arm_cfg_int("renderheight", 480);
+    int h = arm_cfg_int("renderheight", 720);
     if (h < 120) h = 120;
     *dw = (int)width; *dh = (int)height;
     if (h >= (int)height) { *rw = (int)width; *rh = (int)height; return; }
@@ -105,8 +101,6 @@ static void gfx_arm_handle_events(void) {
 static bool gfx_arm_start_frame(void) { return true; }
 
 static void gfx_arm_swap_buffers_begin(void) {
-    static uint64_t last, report;
-    static int frames;
     uint64_t t;
     /* hold the game at 30 fps even when the display swaps faster */
     t = now_ns();
@@ -119,14 +113,6 @@ static void gfx_arm_swap_buffers_begin(void) {
     next_frame_ns += 33333333ull;
     if (t > next_frame_ns + 100000000ull) next_frame_ns = t;     /* far behind: do not try to catch up */
     SDL_GL_SwapWindow(wnd);
-    frames++;
-    t = now_ns();
-    if (!report) report = t;
-    if (t - report >= 10000000000ull) {
-        arm_log("video: %.1f frames/s over the last %.0f s\n", frames * 1e9 / (double)(t - report), (t - report) / 1e9);
-        frames = 0; report = t;
-    }
-    (void)last;
 }
 
 static void gfx_arm_swap_buffers_end(void) {}

@@ -25,7 +25,6 @@ static int (*p_delay)(snd_pcm_t *, long *);
 static snd_pcm_t *sPcm;
 static unsigned sLatencyUs = 160000;
 static int sDesired = 2400;       /* frames the game keeps queued: a late frame must not run the device dry */
-static int sFails;
 static uint64_t sNextTry;
 
 static int try_open(void) {
@@ -36,7 +35,7 @@ static int try_open(void) {
     if (!lib) {
         lib = dlopen("libasound.so.2", RTLD_NOW);
         if (!lib) lib = dlopen("libasound.so", RTLD_NOW);
-        if (!lib) { arm_log("audio: libasound not found\n"); return -1; }
+        if (!lib) return -1;
         *(void **)&p_open = dlsym(lib, "snd_pcm_open");
         *(void **)&p_set_params = dlsym(lib, "snd_pcm_set_params");
         *(void **)&p_writei = dlsym(lib, "snd_pcm_writei");
@@ -48,13 +47,8 @@ static int try_open(void) {
     for (i = 0; i < 3; i++) {
         snd_pcm_t *h = NULL;
         /* SND_PCM_STREAM_PLAYBACK 0, mode 0; format S16_LE 2, access RW_INTERLEAVED 3 */
-        if (p_open(&h, names[i], 0, 0) < 0 || h == NULL) {
-            if (sFails < 3) arm_log("audio: cannot open \"%s\"\n", names[i]);
-            sFails++;
-            continue;
-        }
+        if (p_open(&h, names[i], 0, 0) < 0 || h == NULL) continue;
         if (p_set_params(h, 2, 3, 2, 32000, 1, sLatencyUs) < 0) {
-            arm_log("audio: \"%s\" refused 32000 Hz stereo\n", names[i]);
             if (p_close) p_close(h);
             continue;
         }
@@ -64,7 +58,6 @@ static int try_open(void) {
             int n;
             for (n = 0; n < 3 && p_writei(sPcm, sil, 1600) > 0; n++) {}
         }
-        arm_log("audio: opened \"%s\" at 32000 Hz\n", names[i]);
         return 0;
     }
     return -1;
@@ -79,12 +72,11 @@ static bool audio_alsa_init(void) {
         if (try_open() == 0) return true;
         usleep(250000);
     }
-    arm_log("audio: no ALSA device, trying again while the game runs\n");
     return true;                        /* keep going silently; play() keeps trying */
 }
 
 /* The sound device is written by its own thread. The game thread only copies into a ring, so a stall in the device
- * (the 50-90 ms "sound" slow frames in the logs) no longer holds the picture up; the ring is what absorbs it. */
+ * (50-90 ms at times) no longer holds the picture up; the ring is what absorbs it. */
 #define RING_FRAMES 8192
 static int16_t sRing[RING_FRAMES * 2];
 static unsigned sHead, sCount;                  /* frames */

@@ -1,4 +1,4 @@
-/* what the levels, menus, the ending and the credits need (the combiner, its flags, which of its constants are 0 or 1): from nshaders.txt of the test runs */
+/* what the levels, menus, the ending and the credits need (the combiner, its flags, which of its constants are 0 or 1) */
 { 0x00000502, 0, 0x00 },
 { 0x00002000, 0, 0x00 },
 { 0x00005000, 0, 0x00 },
@@ -47,6 +47,8 @@
 { 0x60005000, 1, 0x00 },
 { 0x60005000, 1, 0x40 },
 { 0x60005000, 9, 0x00 },
+{ 0x60005000, 9, 0x40 },
 { 0x60005752, 1, 0x00 },
 { 0x60005752, 1, 0x40 },
 { 0x60005752, 9, 0x00 },
+{ 0x60005752, 9, 0x40 },

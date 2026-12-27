@@ -163,11 +163,11 @@ static void arm_save_write(const u8 *content) {
     }
     fp = fopen("sm64_save_file.bin", "wb"); /* that did not work: straight into the file, as before */
     if (fp) {
-        if (fwrite(content, 1, 512, fp) != 512) printf("save: the file could not be written\n");
+        if (fwrite(content, 1, 512, fp) != 512) fprintf(stderr, "save: the file could not be written\n");
         fflush(fp);
         fsync(fileno(fp));
         fclose(fp);
-    } else printf("save: the file could not be opened for writing\n");
+    } else fprintf(stderr, "save: the file could not be opened for writing\n");
 }
 
 static void *arm_save_thread(void *arg) {

@@ -90,11 +90,8 @@ void *agsp_drm_resolve(unsigned i)
         if (h)
             f = dlsym(h, sNames[i]);
     }
-    if (!f)
-    {
-        fprintf(stderr, "drm: %s not found in any console library\n", sNames[i]);
+    if (!f)                             /* (the console lacks two gbm calls that SDL can do without) */
         f = (void *)missing_call;
-    }
     sFn[i] = f;
     return f;
 }

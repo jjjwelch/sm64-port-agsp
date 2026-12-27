@@ -160,12 +160,9 @@ void configfile_load(const char *filename) {
     FILE *file;
     char *line;
 
-    printf("Loading configuration from '%s'\n", filename);
-
     file = fopen(filename, "r");
     if (file == NULL) {
         // Create a new config file and save defaults
-        printf("Config file '%s' not found. Creating it.\n", filename);
         configfile_save(filename);
         return;
     }
@@ -189,9 +186,7 @@ void configfile_load(const char *filename) {
                         break;
                     }
                 }
-                if (option == NULL)
-                    printf("unknown option '%s'\n", tokens[0]);
-                else {
+                if (option != NULL) {
                     switch (option->type) {
                         case CONFIG_TYPE_BOOL:
                             if (strcmp(tokens[1], "true") == 0)
@@ -208,10 +203,8 @@ void configfile_load(const char *filename) {
                         default:
                             assert(0); // bad type
                     }
-                    printf("option: '%s', value: '%s'\n", tokens[0], tokens[1]);
                 }
-            } else
-                puts("error: expected value");
+            }
         }
         free(line);
     }
@@ -258,8 +251,6 @@ static void configfile_save_now(const char *filename) {
 void configfile_save(const char *filename) {
 #endif
     FILE *file;
-
-    printf("Saving configuration to '%s'\n", filename);
 
     file = fopen(filename, "w");
     if (file == NULL) {
