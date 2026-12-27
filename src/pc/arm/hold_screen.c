@@ -24,34 +24,17 @@
 #endif
 #include <SDL2/SDL_syswm.h>
 #include <SDL2/SDL_opengles2.h>
+#include "loading_picture.h"
 #include "arm_platform.h"
 extern char **environ;
 
+/* the console's own LOADING... picture (loading_picture.h: from its firmware) */
 void arm_show_loading(SDL_Window *win, int W, int H) {
-    static const unsigned char font[7][7] = {   /* 5x7 letters, one byte a row */
-        { 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F }, { 0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E }, { 0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11 },
-        { 0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E }, { 0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E }, { 0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11 },
-        { 0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F },
-    };
-    const int px = H / 90 > 0 ? H / 90 : 1, x0 = (W - (7 * 6 - 1) * px) / 2, y0 = (H + 7 * px) / 2;
-    int k, n, r, c;
+    int k;
     for (k = 0; k < 2; k++) {           /* both buffers, so that whichever is shown is right */
-        glDisable(GL_SCISSOR_TEST);
-        glClearColor(0, 0, 0, 1);
-        glClear(GL_COLOR_BUFFER_BIT);
-        glEnable(GL_SCISSOR_TEST);
-        glClearColor(0.75f, 0.75f, 0.75f, 1);
-        for (n = 0; n < 7; n++)
-            for (r = 0; r < 7; r++)
-                for (c = 0; c < 5; c++)
-                    if (font[n][r] >> (4 - c) & 1) {
-                        glScissor(x0 + (n * 6 + c) * px, y0 - (r + 1) * px, px, px);
-                        glClear(GL_COLOR_BUFFER_BIT);
-                    }
-        glDisable(GL_SCISSOR_TEST);
+        loading_draw_gl(W, H);
         SDL_GL_SwapWindow(win);
     }
-    glClearColor(0, 0, 0, 1);
 }
 
 static int get_crtc(int fd, unsigned crtc, struct drm_mode_crtc *c) {
