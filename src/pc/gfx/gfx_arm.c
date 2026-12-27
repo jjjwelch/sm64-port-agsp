@@ -11,6 +11,8 @@
 #include "gfx_window_manager_api.h"
 #include "../arm/arm_platform.h"
 
+extern void arm_show_loading(SDL_Window *win, int w, int h);      /* hold_screen.c */
+extern void arm_window_quit(SDL_Window *win);
 static SDL_Window *wnd;
 static SDL_GLContext ctx;
 static unsigned int width = 640, height = 480;
@@ -59,9 +61,13 @@ static void gfx_arm_init(const char *game_name, bool start_in_fullscreen) {
     arm_log("video: vsync=%d (asked %d)\n", SDL_GL_GetSwapInterval(), arm_cfg_int("vsync", 1));
     arm_log("video: %s / %s\n", "GLES2", "ready");
     SDL_ShowCursor(SDL_DISABLE);
+    arm_show_loading(wnd, width, height);
     frame_ms = 33;
     next_frame_ns = now_ns();
 }
+
+/* the way out (arm_platform.c): the picture first */
+void gfx_arm_quit(void) { if (ctx) arm_window_quit(wnd); }
 
 static void gfx_arm_set_keyboard_callbacks(bool (*d)(int), bool (*u)(int), void (*a)(void)) { (void)d; (void)u; (void)a; }
 static void gfx_arm_set_fullscreen_changed_callback(void (*cb)(bool)) { (void)cb; }

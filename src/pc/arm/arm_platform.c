@@ -166,11 +166,15 @@ uint64_t arm_now_ms(void) {
 }
 
 extern void arm_save_flush(void);
+extern void gfx_arm_quit(void);
 void arm_exit_now(void) {
+    static int quitting;
+    if (quitting++) _exit(1);           /* (something went wrong on the way out) */
+    gfx_arm_quit();                     /* the picture first: black, and held until RetroArch shows its own (hold_screen.c) */
     arm_log("exit\n");
     arm_save_flush();
     log_flush(1);
-    _exit(0);       /* SDL's DRM state is restored by the kernel when the process goes */
+    _exit(0);
 }
 
 /* ---- Home: every input node with KEY_HOME (the console's button) or a pad's BTN_MODE is read directly */

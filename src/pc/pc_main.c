@@ -1,4 +1,5 @@
 #include <stdlib.h>
+#include <string.h>
 
 #ifdef TARGET_WEB
 #include <emscripten.h>
@@ -317,6 +318,10 @@ int WINAPI WinMain(UNUSED HINSTANCE hInstance, UNUSED HINSTANCE hPrevInstance, U
 }
 #else
 int main(UNUSED int argc, UNUSED char *argv[]) {
+#ifdef TARGET_ARM
+    extern int arm_hold_screen(int argc, char **argv);
+    if (argc > 1 && strcmp(argv[1], "--hold-screen") == 0) return arm_hold_screen(argc, argv);
+#endif
     main_func();
     return 0;
 }

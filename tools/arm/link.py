@@ -7,6 +7,7 @@ may lack go through the late-bound shims (src/pc/arm/*_shim.c)."""
 import os, re, subprocess, sys
 out, sdl, objs = sys.argv[1], sys.argv[2], sys.argv[3:]
 ZIG = [sys.executable, "-m", "ziglang", "cc", "-target", "arm-linux-gnueabihf.2.29", "-mcpu=cortex_a7", "-mfloat-abi=hard", "-mfpu=neon-vfpv4"]
+open(os.path.join(os.path.dirname(out), "objs.txt"), "w").write("\n".join(objs))     # for tools/arm/test/link_test.py
 stub = os.path.join(os.path.dirname(out), "stub"); os.makedirs(stub, exist_ok=True)
 
 def link(names):

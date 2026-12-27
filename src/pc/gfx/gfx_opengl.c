@@ -617,6 +617,14 @@ static void rt_setup(void) {
     fprintf(stderr, "video: drawing at %dx%d, scaled to %dx%d\n", rw, rh, dw, dh);
 }
 
+/* the same picture for the native renderer (gfx_native.c) */
+void arm_rt_setup(unsigned *fbo, unsigned *tex, int *w, int *h, int *sw, int *sh, float *sx) {
+    if (rt_on < 0) rt_setup();
+    arm_render_size(w, h, sw, sh);
+    *fbo = *tex = 0; *sx = 1.0f;
+    if (rt_on > 0) { *fbo = rt_fbo; *tex = rt_tex; *w = rt_w; *h = rt_h; *sx = rt_sx; }
+}
+
 static void rt_blit(void) {
     GLint tex0 = 0, tex1 = 0;
     GLboolean depth = glIsEnabled(GL_DEPTH_TEST), blend = glIsEnabled(GL_BLEND), cull = glIsEnabled(GL_CULL_FACE), scis = glIsEnabled(GL_SCISSOR_TEST);

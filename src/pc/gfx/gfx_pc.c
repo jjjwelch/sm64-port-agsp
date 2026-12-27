@@ -15,6 +15,9 @@
 #include "gfx_window_manager_api.h"
 #include "gfx_rendering_api.h"
 #include "gfx_screen_config.h"
+#ifdef TARGET_ARM
+#include "gfx_native.h"
+#endif
 
 #define SUPPORT_CHECK(x) assert(x)
 
@@ -1639,6 +1642,9 @@ void gfx_init(struct GfxWindowManagerAPI *wapi, struct GfxRenderingAPI *rapi, co
     gfx_rapi = rapi;
     gfx_wapi->init(game_name, start_in_fullscreen);
     gfx_rapi->init();
+#ifdef TARGET_ARM
+    if (gfx_native_init()) return;      /* gfx_native.c draws; the rest of this file is sm64.ini native=0 */
+#endif
     
     // Used in the 120 star TAS
     static uint32_t precomp_shaders[] = {
@@ -1720,6 +1726,13 @@ void gfx_run(Gfx *commands) {
     }
     dropped_frame = false;
     
+#ifdef TARGET_ARM
+    if (gNativeGfx) {
+        gfx_native_run(commands);
+        gfx_wapi->swap_buffers_begin();
+        return;
+    }
+#endif
     double t0 = gfx_wapi->get_time();
     gfx_rapi->start_frame();
     gfx_run_dl(commands);
