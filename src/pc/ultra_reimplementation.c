@@ -126,6 +126,7 @@ s32 osEepromProbe(UNUSED OSMesgQueue *mq) {
  * frame (and than the sound buffer), and the game saves in the middle of play and in the pause menu. */
 #include <pthread.h>
 #include <unistd.h>
+#include <fcntl.h>
 static u8 sSaveCache[512];
 static int sSaveHave, sSavePending, sSaveThread;
 static pthread_mutex_t sSaveMu = PTHREAD_MUTEX_INITIALIZER;
@@ -146,18 +147,39 @@ static int arm_save_load(u8 *out) {
     return have;
 }
 
+/* Written beside the old file, forced out to the card, and only then put in its place: when the power is cut in the
+ * middle, either the old save or the new one is there, whole. */
+static void arm_save_write(const u8 *content) {
+    FILE *fp = fopen("sm64_save_file.tmp", "wb");
+    int ok = 0;
+    if (fp) {
+        ok = fwrite(content, 1, 512, fp) == 512 && fflush(fp) == 0 && fsync(fileno(fp)) == 0;
+        if (fclose(fp) != 0) ok = 0;
+    }
+    if (ok && rename("sm64_save_file.tmp", "sm64_save_file.bin") == 0) {
+        int d = open(".", O_RDONLY);
+        if (d >= 0) { fsync(d); close(d); }
+        return;
+    }
+    fp = fopen("sm64_save_file.bin", "wb"); /* that did not work: straight into the file, as before */
+    if (fp) {
+        if (fwrite(content, 1, 512, fp) != 512) printf("save: the file could not be written\n");
+        fflush(fp);
+        fsync(fileno(fp));
+        fclose(fp);
+    } else printf("save: the file could not be opened for writing\n");
+}
+
 static void *arm_save_thread(void *arg) {
     (void)arg;
     for (;;) {
         u8 copy[512];
-        FILE *fp;
         pthread_mutex_lock(&sSaveMu);
         if (!sSavePending) { sSaveThread = 0; pthread_mutex_unlock(&sSaveMu); return NULL; }
         sSavePending = 0;
         memcpy(copy, sSaveCache, 512);
         pthread_mutex_unlock(&sSaveMu);
-        fp = fopen("sm64_save_file.bin", "wb");
-        if (fp) { fwrite(copy, 1, 512, fp); fclose(fp); }
+        arm_save_write(copy);
     }
 }
 
@@ -170,10 +192,8 @@ static void arm_save_store(const u8 *content) {
         pthread_t th;
         if (pthread_create(&th, NULL, arm_save_thread, NULL) == 0) { sSaveThread = 1; pthread_detach(th); }
         else { /* no thread: write here */
-            FILE *fp;
             sSavePending = 0;
-            fp = fopen("sm64_save_file.bin", "wb");
-            if (fp) { fwrite(sSaveCache, 1, 512, fp); fclose(fp); }
+            arm_save_write(sSaveCache);
         }
     }
     pthread_mutex_unlock(&sSaveMu);

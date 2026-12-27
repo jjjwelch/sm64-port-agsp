@@ -94,7 +94,10 @@ static void caps(void) { const char* c = getenv("SM_CAP"); if (c && gTestSwaps =
 /* SM_OP="frame:op": that warp (WARP_OP_*: 21 the credits) happens then */
 extern short level_trigger_warp(char*, int);
 static void ops(void) { int f, o; const char* c = getenv("SM_OP"); if (c && sscanf(c, "%d:%d", &f, &o) == 2 && gTestSwaps == f) level_trigger_warp(gMarioState, o); }
-static void warps(void) { caps(); ops(); static char *p; static int in; int f, l, a, n; if (!in) { in = 1; p = getenv("SM_WARP"); }
+/* SM_STAR=frame: he has the first star of the course he is in then, and the game saves, as after the star's dance */
+extern void save_file_collect_star_or_key(short, short); extern void save_file_do_save(int);
+static void star(void) { const char* c = getenv("SM_STAR"); if (c && gTestSwaps == atoi(c)) { save_file_collect_star_or_key(57, 0); save_file_do_save(gCurrSaveFileNum - 1); } }
+static void warps(void) { caps(); ops(); star(); static char *p; static int in; int f, l, a, n; if (!in) { in = 1; p = getenv("SM_WARP"); }
     if (p && sscanf(p, "%d:%d:%d:%d", &f, &l, &a, &n) == 4 && gTestSwaps >= f) { fprintf(stderr, "warp to %d area %d node %d at %d\n", l, a, n, gTestSwaps); if (n) { initiate_warp(l, a, n, 0); fade_into_special_warp(0, 0); } else { /* node 0: at once, where he stands */ change_area(a); *(void**)(gMarioState + 0x90) = gCurrentArea; } p = strchr(p, ' '); if (p) p++; } }
 void TS_GL_SwapWindow(SDL_Window* w) {
     setup(); warps(); TS_prof(gTestSwaps);
