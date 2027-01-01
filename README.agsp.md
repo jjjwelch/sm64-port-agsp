@@ -15,6 +15,8 @@ make VERSION=us TARGET_ARM=1 SDL_ARM=<sdl dir> CC=<zig cc wrapper> CC_CHECK=true
 * `src/pc/gfx/gfx_native.c` the console's own renderer: reads the game's display lists in one loop, transforms the vertices with NEON, puts
   draws of the same material together and hands the frame to GLES2 in one piece, with its own shaders (`native_shaders.inc`: built at start).
   The port's Fast3D emulation (`gfx_pc.c`, `gfx_opengl.c`) is still there as `native=0` in `sm64.ini`; the pictures are the same
+* `src/pc/arm/tex_hd.c` finer textures: `sm64hd.dat` beside the game, made with `tools/arm/hdpack.py PACK sm64hd.dat --not "Hacks|Ports|rt64"` from a texture
+  pack for emulators (SM64 Reloaded by GhostlyDark); `hdtextures=0` in `sm64.ini` turns them off. Neither the pack nor the file is in this repository
 * `src/pc/gfx/gfx_arm.c` window + GL context, 30 fps pacing, Home quit poll
 * `src/pc/arm/hold_screen.c` the LOADING picture; on exit a helper process keeps the screen until RetroArch has it
 * `src/pc/arm/` ini (`sm64.ini`), Home-hold quit, late-bound drm/gbm/GLES2 shims (`tools/arm/gen_gl_shim.py`)

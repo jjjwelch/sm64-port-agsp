@@ -30,6 +30,7 @@
 #include "gfx_pc.h"
 #include "gfx_native.h"
 #include "../arm/arm_platform.h"
+#include "../arm/tex_hd.h"
 
 #define LIKELY(x) __builtin_expect(!!(x), 1)
 #define UNLIKELY(x) __builtin_expect(!!(x), 0)
@@ -92,7 +93,7 @@ static float ratioX, ratioY, aspectX;
 static float rtSx = 1.0f;
 
 /* ------------------------------------------------------------------------------------------------ textures */
-typedef struct { const uint8_t *addr, *pal; uint32_t bytes; uint16_t line; uint8_t fmt, siz, mode; GLuint id; uint32_t sum; int next; int16_t w, h, ax, ay; } Tex;
+typedef struct { const uint8_t *addr, *pal; uint32_t bytes; uint16_t line; uint8_t fmt, siz, mode; GLuint id; uint32_t sum; int next; int16_t w, h, ax, ay, aw, ah; uint32_t used, size; } Tex;      /* ax..ah: in the atlas; size: a finer picture's bytes */
 static Tex *sTex;
 static int sTexN, sTexMax, sTexHash[2048];
 static unsigned sTexBytes;
@@ -119,6 +120,31 @@ static void tex_size(Tex *t) {
     const int l = t->line, h = l ? (int)(t->bytes / l) : 0;
     t->h = (int16_t)(t->siz == G_IM_SIZ_32b ? h / 2 : h);
     t->w = (int16_t)(t->siz == G_IM_SIZ_4b ? l * 2 : t->siz == G_IM_SIZ_8b ? l : l / 2);
+}
+
+/* ---- finer pictures (tex_hd.h), from sm64hd.dat if it is there and sm64.ini doesn't say hdtextures=0 */
+static int sHd, sTexLog;
+static uint32_t sPic;                   /* counts the pictures */
+#define FINE_MOST (40u << 20)
+void arm_log(const char *f, ...) { va_list a; if (!sTexLog) return; va_start(a, f); vfprintf(stderr, f, a); va_end(a); }
+
+/* the emulators add up the tile as it is drawn, of which the loaded rows can be more */
+static int finer(const Tex *t, HdPic *p) {
+    const int tw = (tile.lrs - tile.uls + 4) / 4, th = (tile.lrt - tile.ult + 4) / 4;
+    const int stride = t->siz == G_IM_SIZ_32b ? t->line * 2 : t->line;
+    int k;
+    for (k = 0; k < 2; k++) {
+        const int w = k || tw > t->w ? t->w : tw, h = k || th > t->h ? t->h : th;
+        uint32_t crc, pal;
+        int there;
+        if (k && w == (tw > t->w ? t->w : tw) && h == (th > t->h ? t->h : th)) break;
+        crc = tex_crc(t->addr, 0, t->siz, w, h, stride, 0);
+        pal = t->fmt == G_IM_FMT_CI ? tex_crc_palette(t->addr, t->siz, w, h, stride, t->pal) : 0;
+        there = hd_find(crc, pal, t->fmt, t->siz, p) && p->kind < HD_ROW8;
+        if (sTexLog) arm_log("tex: %08X %d %d %dx%d %08X of %dx%d%s\n", crc, t->fmt, t->siz, w, h, pal, t->w, t->h, there ? " there" : "");
+        if (there) return 1;
+    }
+    return 0;
 }
 
 static uint8_t pixels[65536];
@@ -172,9 +198,27 @@ static GLenum wrap_of(unsigned cm) { return cm & G_TX_CLAMP ? GL_CLAMP_TO_EDGE :
 
 static void upload(Tex *t) {
     GLenum fmt, type;
-    const void *px = decode(t, &fmt, &type, 0);
+    const void *px;
+    HdPic p;
     if (!t->id) glGenTextures(1, &t->id);
     bind_tex_params(t->id, t->mode >> 4, wrap_of(t->mode & 3), wrap_of(t->mode >> 2 & 3));
+    if ((sHd || sTexLog) && finer(t, &p)) {
+        const uint8_t *d = p.data;
+        int i, w = p.w, h = p.h;
+        for (i = 0; i < p.levels; i++) {
+            const int n = p.kind == HD_ETC1 ? (w + 3) / 4 * ((h + 3) / 4) * 8 : w * h * 2;
+            if (p.kind == HD_ETC1) glCompressedTexImage2D(GL_TEXTURE_2D, i, p.format, w, h, 0, n, d);
+            else glTexImage2D(GL_TEXTURE_2D, i, p.format, w, h, 0, p.format, p.type, d);
+            d += n;
+            w = w > 1 ? w / 2 : 1; h = h > 1 ? h / 2 : 1;
+        }
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, p.levels > 1 ? GL_LINEAR_MIPMAP_NEAREST : GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        t->size = p.bytes;
+        return;
+    }
+    t->size = 0;
+    px = decode(t, &fmt, &type, 0);
     glTexImage2D(GL_TEXTURE_2D, 0, fmt, t->w, t->h, 0, fmt, type, px);
     sTexBytes += (unsigned)t->w * t->h * (type != GL_UNSIGNED_BYTE ? 2 : fmt == GL_RGBA ? 4 : fmt == GL_LUMINANCE ? 1 : 2);
 }
@@ -214,23 +258,51 @@ static Tex *texture(int t, int linear) {
     return x;
 }
 static GLuint tex_gl(Tex *t) {
+    t->used = sPic;
     if (!t->id && t->addr && t->w > 0 && t->h > 0) upload(t);
     return t->id;
+}
+
+/* The finer pictures are many times as large: once they come to a lot, those that nothing has used for a while go. (Between two pictures.) */
+static void tex_trim(void) {
+    static uint32_t most;
+    uint32_t all = 0, age;
+    int i;
+    for (i = 1; i < sTexN; i++) all += sTex[i].size;
+    if (sTexLog && all > most + (2u << 20)) arm_log("hd: %u MB of finer pictures at once\n", (most = all) >> 20);
+    for (age = 900; all > FINE_MOST && age >= 30; age /= 3)
+        for (i = 1; i < sTexN; i++) {
+            Tex *t = &sTex[i];
+            if (!t->size || !t->id || sPic - t->used <= age) continue;
+            all -= t->size;
+            glDeleteTextures(1, &t->id);
+            if (boundTex[0] == t->id) boundTex[0] = 0;
+            if (boundTex[1] == t->id) boundTex[1] = 0;
+            t->id = 0; t->size = 0;
+        }
 }
 
 /* The small pictures of the flat parts of the screen -- letters, numbers, the pieces of the sky -- go into one large texture each time a new
  * one is met, so that a page of text is one draw and not one a letter. Each has a border as its edges would be continued. */
 #define AW 1024
-#define AH 512
+#define AH 1024
 static struct Atlas { GLuint id; uint32_t *px; int y, y0, y1, shelves; struct { int16_t y, h, x; } shelf[AH / 10]; } sAtlas[2];
 static int atlas_add(Tex *t) {
     struct Atlas *A = &sAtlas[t->mode >> 4 & 1];
-    const int w = t->w + 2, h = t->h + 2;
+    int w, h;
     GLenum f, ty;
     const uint32_t *px;
-    int i, x, y;
+    HdPic p;
+    int i, x, y, fine = 0;
     if (t->ax != -1) return t->ax >= 0;
     t->ax = -2;
+    t->aw = t->w; t->ah = t->h;
+    if (sHd && finer(t, &p)) {          /* a letter: in here; a piece of the sky: a picture of its own */
+        if (p.kind == HD_ETC1 || p.w > 128 || p.h > 128 || (t->w > 16 && t->h > 16)) return 0;
+        fine = 1;
+        t->aw = (int16_t)p.w; t->ah = (int16_t)p.h;
+    }
+    w = t->aw + 2; h = t->ah + 2;
     if (!A->px) {
         A->px = calloc(AW * AH, 4);
         if (!A->px) return 0;
@@ -248,15 +320,24 @@ static int atlas_add(Tex *t) {
     }
     t->ax = (int16_t)(A->shelf[i].x + 1); t->ay = (int16_t)(A->shelf[i].y + 1);
     A->shelf[i].x += w;
-    px = decode(t, &f, &ty, 1);
-    for (y = -1; y <= t->h; y++)
-        for (x = -1; x <= t->w; x++) {
+    if (fine) {
+        const uint16_t *d = p.data;
+        uint32_t *o = (uint32_t *)pixels;   /* (128 x 128 at most) */
+        for (i = 0; i < p.w * p.h; i++) {
+            const uint32_t c = d[i];
+            o[i] = p.kind == HD_LA88 ? (c & 255) * 0x010101u | (c >> 8) << 24 : p.kind == HD_4444 ? (c >> 12) * 0x11 | (c >> 8 & 15) * 0x1100 | (c >> 4 & 15) * 0x110000 | (c & 15) * 0x11000000u :
+                ((c >> 11) * 255 + 15) / 31 | ((c >> 6 & 31) * 255 + 15) / 31 << 8 | ((c >> 1 & 31) * 255 + 15) / 31 << 16 | (c & 1 ? 0xFF000000u : 0);
+        }
+        px = o;
+    } else px = decode(t, &f, &ty, 1);
+    for (y = -1; y <= t->ah; y++)
+        for (x = -1; x <= t->aw; x++) {
             const int rx = t->mode & 3, ry = t->mode >> 2 & 3;
-            const int sx = x < 0 ? (rx ? 0 : t->w - 1) : x >= t->w ? (rx ? t->w - 1 : 0) : x, sy = y < 0 ? (ry ? 0 : t->h - 1) : y >= t->h ? (ry ? t->h - 1 : 0) : y;
-            A->px[(t->ay + y) * AW + t->ax + x] = px[sy * t->w + sx];
+            const int sx = x < 0 ? (rx ? 0 : t->aw - 1) : x >= t->aw ? (rx ? t->aw - 1 : 0) : x, sy = y < 0 ? (ry ? 0 : t->ah - 1) : y >= t->ah ? (ry ? t->ah - 1 : 0) : y;
+            A->px[(t->ay + y) * AW + t->ax + x] = px[sy * t->aw + sx];
         }
     if (t->ay - 1 < A->y0) A->y0 = t->ay - 1;
-    if (t->ay + t->h + 1 > A->y1) A->y1 = t->ay + t->h + 1;
+    if (t->ay + t->ah + 1 > A->y1) A->y1 = t->ay + t->ah + 1;
     return 1;
 }
 static void atlas_update(void) {        /* what is new in them, in one piece */
@@ -611,6 +692,7 @@ static void submit(int last) {
         glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, (const void *)(uintptr_t)(ni * 2));
     }
     nv = ni = nDraws = nRuns = 0;
+    if (last && (++sPic & 15) == 0 && sHd) tex_trim();
     nMerged = 0;
     nGen++;
     dirty = 1;
@@ -640,7 +722,7 @@ static void set_state(void) {
             Tex *t = texture(0, linear);
             if (!sNoAtlas && !s.prg->reads[1] && !(geom & G_ZBUFFER) && sUseAtlas && atlas_add(t)) {
                 memcpy(aSt, s.st, 16);
-                aW = t->w * (1.0f / AW); aH = t->h * (1.0f / AH); aX = t->ax * (1.0f / AW); aY = t->ay * (1.0f / AH);
+                aW = t->aw * (1.0f / AW); aH = t->ah * (1.0f / AH); aX = t->ax * (1.0f / AW); aY = t->ay * (1.0f / AH);
                 atlasOn = 1;
                 s.st[0] = s.st[1] = 1.0f; s.st[2] = s.st[3] = 0.0f;
                 s.tex[0] = sAtlas[linear].id;
@@ -1045,6 +1127,8 @@ static const struct { uint32_t cc; uint8_t flags, kinds; } kShaders[] = {
 bool gfx_native_init(void) {
     unsigned i;
     if (!arm_cfg_int("native", 1)) return false;
+    sTexLog = arm_cfg_int("texlog", 0);
+    if (arm_cfg_int("hdtextures", 1)) sHd = hd_open("sm64hd.dat");
     nVtx = malloc(sizeof(NVtx) * (MAX_NV + 4));
     nIdx = malloc(2 * (MAX_NI + 6));
     nIdx2 = malloc(2 * (MAX_NI + 6));
