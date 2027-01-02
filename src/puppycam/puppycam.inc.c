@@ -632,6 +632,12 @@ static void newcam_collision(void)
         newcam_pos[0] = hitpos[0];
         newcam_pos[1] = approach_f32(hitpos[1],newcam_pos[1],25,-25);
         newcam_pos[2] = hitpos[2];
+        {   //A little off the wall, on Mario's side of it: on the very wall, the picture's edge looks behind it.
+            const f32 side = (newcam_pos_target[0]-hitpos[0])*surf->normal.x + (newcam_pos_target[1]-hitpos[1])*surf->normal.y + (newcam_pos_target[2]-hitpos[2])*surf->normal.z;
+            const f32 off = side > 50.0f ? 25.0f : side < -50.0f ? -25.0f : side*0.5f;
+            newcam_pos[0] += surf->normal.x*off;
+            newcam_pos[2] += surf->normal.z*off;
+        }
         newcam_pan_x = 0;
         newcam_pan_z = 0;
     }

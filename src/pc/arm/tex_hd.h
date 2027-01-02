@@ -19,4 +19,7 @@ int hd_find(uint32_t crc, uint32_t pal, int fmt, int siz, HdPic *p);
  * too large for the N64's texture memory. Of the same kind and size; `out`'s data is the caller's then. 0: it can't be made.
  * over: two sprites' halves that share rows, so many of them (of these pictures' rows). */
 int hd_join(const HdPic *p, int n, int over, HdPic *out);
+/* A picture that is drawn past its edge (across: s, down: t), where the edge goes on for ever: in the smaller copies what lies near the edge has run into it, and
+ * is drawn out into stripes. 1: it is such a one, and `out` the same with every copy's edge made of the edge alone; its data is the caller's then. */
+int hd_edges(const HdPic *p, int s, int t, HdPic *out);
 #endif

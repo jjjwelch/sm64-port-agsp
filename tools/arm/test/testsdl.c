@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include <unistd.h>
 #include <dlfcn.h>
 #define E(n) ((__typeof__(n)*)eglsym(#n))
@@ -97,7 +98,15 @@ static void ops(void) { int f, o; const char* c = getenv("SM_OP"); if (c && ssca
 /* SM_STAR=frame: he has the first star of the course he is in then, and the game saves, as after the star's dance */
 extern void save_file_collect_star_or_key(short, short); extern void save_file_do_save(int);
 static void star(void) { const char* c = getenv("SM_STAR"); if (c && gTestSwaps == atoi(c)) { save_file_collect_star_or_key(57, 0); save_file_do_save(gCurrSaveFileNum - 1); } }
-static void warps(void) { caps(); ops(); star(); static char *p; static int in; int f, l, a, n; if (!in) { in = 1; p = getenv("SM_WARP"); }
+/* SM_SPAWN="frame:model:side:ahead": a goomba (model 192) is there from then on, so far to his right and ahead of him */
+static void *who; extern void *spawn_object(void *, int, const void *); extern void *gMarioObject; extern const unsigned bhvGoomba[];
+static void spawn(void) { int f, m, x, z; const char *c = getenv("SM_SPAWN"); if (c && sscanf(c, "%d:%d:%d:%d", &f, &m, &x, &z) == 4 && gTestSwaps == f) { char *o = who = spawn_object(gMarioObject, m, bhvGoomba); float *q = (float *)(o + 0xA0); *(void **)(o + 0x68) = o; /* (its own parent, or it goes) */ const double y = (short)*(int *)((char *)gMarioObject + 0xD4) * 3.14159265 / 32768; q[0] += z * sin(y) - x * cos(y); q[2] += z * cos(y) + x * sin(y); } }
+
+/* (SM_STILL=degrees: he keeps his place and looks that much away from Mario's own direction) */
+static void tell(void) { const char *o = who; static float at[3]; static int in; if (o && getenv("SM_STILL")) { float *q = (float *)(o + 0xA0); if (!in) { in = 1; memcpy(at, q, 12); } q[0] = at[0]; q[2] = at[2]; ((int *)(o + 0xC8))[0] = (short)(*(int *)((char *)gMarioObject + 0xD4) + atoi(getenv("SM_STILL")) * 65536 / 360); } if (o && gTestSwaps % 20 == 0) { const float *q = (const float *)(o + 0xA0), *m = (const float *)((char *)gMarioObject + 0xA0); fprintf(stderr, "%d goomba %.0f %.0f %.0f act %d flags %x, he %.0f %.0f %.0f yaw %d\n", gTestSwaps, q[0], q[1], q[2], *(int *)(o + 0x14C), *(unsigned short *)(o + 0x74), m[0], m[1], m[2], *(int *)((char *)gMarioObject + 0xD4)); } }
+/* SM_STOCKCAM=1: the camera of the N64 instead of the free one */
+extern short newcam_active;
+static void warps(void) { if (getenv("SM_STOCKCAM")) newcam_active = 0; caps(); ops(); star(); spawn(); tell(); static char *p; static int in; int f, l, a, n; if (!in) { in = 1; p = getenv("SM_WARP"); }
     if (p && sscanf(p, "%d:%d:%d:%d", &f, &l, &a, &n) == 4 && gTestSwaps >= f) { fprintf(stderr, "warp to %d area %d node %d at %d\n", l, a, n, gTestSwaps); if (n) { initiate_warp(l, a, n, 0); fade_into_special_warp(0, 0); } else { /* node 0: at once, where he stands */ change_area(a); *(void**)(gMarioState + 0x90) = gCurrentArea; } p = strchr(p, ' '); if (p) p++; } }
 void TS_GL_SwapWindow(SDL_Window* w) {
     setup(); warps(); TS_prof(gTestSwaps);

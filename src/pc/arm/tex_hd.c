@@ -280,3 +280,140 @@ int hd_join(const HdPic *p, int n, int over, HdPic *out)
     }
     return 1;
 }
+
+/* ------------------------------------------------------------------------------------------------ the edges of what is drawn past them */
+static inline int clamp8(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
+
+/* a block of 4 x 4 texels as r g b a */
+static void etc1_block(const uint8_t *b, uint8_t o[4][4][4])
+{
+    static const uint8_t how[8][2] = { { 2, 8 }, { 5, 17 }, { 9, 29 }, { 13, 42 }, { 18, 60 }, { 24, 80 }, { 33, 106 }, { 47, 183 } };
+    const unsigned bits = (unsigned)b[4] << 24 | (unsigned)b[5] << 16 | (unsigned)b[6] << 8 | b[7];
+    int base[2][3], i, x, y;
+
+    for (i = 0; i < 3; i++)
+    {
+        if (b[3] & 2)
+        {
+            const int a = b[i] >> 3, d = (a + ((b[i] & 7) ^ 4) - 4) & 31;
+
+            base[0][i] = a << 3 | a >> 2; base[1][i] = d << 3 | d >> 2;
+        }
+        else { base[0][i] = (b[i] >> 4) * 17; base[1][i] = (b[i] & 15) * 17; }
+    }
+    for (x = 0; x < 4; x++)
+        for (y = 0; y < 4; y++)
+        {
+            const int half = (b[3] & 1 ? y : x) >> 1, k = x * 4 + y, m = how[b[3] >> (half ? 2 : 5) & 7][bits >> k & 1], v = bits >> (k + 16) & 1 ? -m : m;
+
+            for (i = 0; i < 3; i++) o[y][x][i] = (uint8_t)clamp8(base[half][i] + v);
+            o[y][x][3] = 255;
+        }
+}
+
+static void texel(const uint8_t *d, int kind, int w, int x, int y, uint8_t *o)
+{
+    const uint8_t *b = d + (y * w + x) * 2;
+    const unsigned v = kind == HD_ETC1 ? 0 : b[0] | (unsigned)b[1] << 8;
+
+    if (kind == HD_ETC1)
+    {
+        uint8_t all[4][4][4];
+
+        etc1_block(d + ((y >> 2) * ((w + 3) >> 2) + (x >> 2)) * 8, all);
+        memcpy(o, all[y & 3][x & 3], 4);
+    }
+    else if (kind == HD_LA88) { o[0] = o[1] = o[2] = b[0]; o[3] = b[1]; }
+    else if (kind == HD_4444) { o[0] = (uint8_t)((v >> 12) * 17); o[1] = (uint8_t)((v >> 8 & 15) * 17); o[2] = (uint8_t)((v >> 4 & 15) * 17); o[3] = (uint8_t)((v & 15) * 17); }
+    else { o[0] = (uint8_t)((v >> 11) * 255 / 31); o[1] = (uint8_t)((v >> 6 & 31) * 255 / 31); o[2] = (uint8_t)((v >> 1 & 31) * 255 / 31); o[3] = v & 1 ? 255 : 0; }
+}
+
+static uint16_t packed(const uint8_t *c, int kind)
+{
+    if (kind == HD_ETC1) return (uint16_t)((c[0] * 31 + 127) / 255 << 11 | (c[1] * 63 + 127) / 255 << 5 | (c[2] * 31 + 127) / 255);
+    if (kind == HD_LA88) return (uint16_t)(c[0] | c[3] << 8);
+    if (kind == HD_4444) return (uint16_t)((c[0] + 8) / 17 << 12 | (c[1] + 8) / 17 << 8 | (c[2] + 8) / 17 << 4 | (c[3] + 8) / 17);
+    return (uint16_t)((c[0] * 31 + 127) / 255 << 11 | (c[1] * 31 + 127) / 255 << 6 | (c[2] * 31 + 127) / 255 << 1 | c[3] >> 7);
+}
+
+/* the edges left, right, top and bottom of a picture, and those of the next smaller copy: theirs alone */
+typedef struct Edges { uint8_t c[4][512][4]; } Edges;
+static void edges_halved(Edges *e, int w, int h)
+{
+    int k, i, j;
+
+    for (k = 0; k < 4; k++)
+    {
+        const int n = k < 2 ? h : w;
+
+        for (i = 0; n > 1 && i < n / 2; i++) for (j = 0; j < 4; j++) e->c[k][i][j] = (uint8_t)((e->c[k][2 * i][j] + e->c[k][2 * i + 1][j] + 1) >> 1);
+    }
+}
+
+#define SIDE(k) ((k) < 2 ? s : t)
+int hd_edges(const HdPic *p, int s, int t, HdPic *out)
+{
+    enum { MOST = 256, NEAR = 24 };
+    static Edges first, e;              /* (only the drawing's thread comes here) */
+    const uint8_t *d = p->data;
+    const int kind = p->kind;
+    int k, i, j, l, x, y, w = p->w, h = p->h, far = 0;
+    uint16_t *to;
+    uint32_t n = 0;
+
+    if (kind > HD_LA88 || p->levels < 2 || w > 512 || h > 512 || !(s || t)) return 0;
+    for (k = 0; k < 4; k++)
+        for (i = 0; SIDE(k) && i < (k < 2 ? h : w); i++) texel(d, kind, w, k == 0 ? 0 : k == 1 ? w - 1 : i, k == 2 ? 0 : k == 3 ? h - 1 : i, first.c[k][i]);
+    e = first;
+    for (l = 0; l < p->levels && !far && w >= 8 && h >= 8; l++)
+    {
+        for (k = 0; l && k < 4; k++)
+            for (i = 0; SIDE(k) && i < (k < 2 ? h : w); i++)
+            {
+                uint8_t c[4];
+                const uint8_t *q = e.c[k][i];
+
+                texel(d, kind, w, k == 0 ? 0 : k == 1 ? w - 1 : i, k == 2 ? 0 : k == 3 ? h - 1 : i, c);
+                if (abs(c[3] - q[3]) > NEAR) far++;
+                else if (c[3] > NEAR) for (j = 0; j < 3; j++) if (abs(c[j] - q[j]) > NEAR) { far++; break; }
+            }
+        edges_halved(&e, w, h);
+        d += kind == HD_ETC1 ? (w + 3) / 4 * ((h + 3) / 4) * 8 : w * h * 2;
+        w = w > 1 ? w / 2 : 1; h = h > 1 ? h / 2 : 1;
+    }
+    if (!far) return 0;
+    d = p->data; w = p->w; h = p->h;
+    *out = *p;
+    for (l = 0; kind == HD_ETC1 && (w > MOST || h > MOST); l++)       /* (four times as large as it was, as the chip's own kind can't be made here) */
+    {
+        d += (w + 3) / 4 * ((h + 3) / 4) * 8;
+        edges_halved(&first, w, h);
+        w = w > 1 ? w / 2 : 1; h = h > 1 ? h / 2 : 1;
+    }
+    out->w = (uint16_t)w; out->h = (uint16_t)h; out->levels = (uint8_t)(p->levels - l);
+    for (i = l, x = w, y = h; i < p->levels; i++) { n += (uint32_t)(x * y * 2); x = x > 1 ? x / 2 : 1; y = y > 1 ? y / 2 : 1; }
+    if ((to = malloc(n)) == NULL) return 0;
+    out->data = to; out->bytes = n;
+    if (kind == HD_ETC1) { out->format = 0x1907; out->type = 0x8363; out->kind = HD_5551; }        /* (r g b in 5 6 5 bits) */
+    for (; l < p->levels; l++)
+    {
+        if (kind == HD_ETC1)
+        {
+            uint8_t all[4][4][4];
+
+            for (y = 0; y < h; y += 4)
+                for (x = 0; x < w; x += 4, d += 8)
+                {
+                    etc1_block(d, all);
+                    for (i = 0; i < 4 && y + i < h; i++) for (j = 0; j < 4 && x + j < w; j++) to[(y + i) * w + x + j] = packed(all[i][j], kind);
+                }
+        }
+        else { memcpy(to, d, (size_t)(w * h * 2)); d += w * h * 2; }
+        for (k = 0; k < 4; k++)
+            for (i = 0; SIDE(k) && i < (k < 2 ? h : w); i++) to[k == 0 ? i * w : k == 1 ? i * w + w - 1 : k == 2 ? i : (h - 1) * w + i] = packed(first.c[k][i], kind);
+        to += w * h;
+        edges_halved(&first, w, h);
+        w = w > 1 ? w / 2 : 1; h = h > 1 ? h / 2 : 1;
+    }
+    return 1;
+}

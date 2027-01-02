@@ -73,7 +73,7 @@ static int nMerged, sSort;
 
 /* ------------------------------------------------------------------------------------------------ the list's state */
 #define NVERTS 64
-static LVtx L[NVERTS + 4];
+static LVtx L[NVERTS + 8];                /* the last: a rectangle's four, and those of a triangle that is cut */
 static float MV[11][4][4], P[4][4], MP[4][4];
 static int mvTop, mpDirty, lightsDirty, lookDirty;
 static Light_t lights[4];
@@ -90,10 +90,22 @@ static int16_t vp[4], sc[4];
 static void *zImg, *cImg;
 static int dirty;                       /* something the triangles' state is made of changed */
 static float ratioX, ratioY, aspectX;
+/* The game draws nothing that is nearer to the camera than its near plane, 100 mostly. It looks past what comes between the camera and Mario that way, a door or a
+ * post; but a wall beside the camera has a hole in it then, in a wide picture more than in the N64's. So the depth's range begins at NEAREST: z' = z * nearS + w * (1 - nearS), which leaves the far plane where it is (and the fog is told), and
+ * near_part() decides what of a triangle that comes nearer than the game's own plane (nearW) is drawn. */
+#define NEAREST 10.0f
+static float nearS = 1.0f, nearW;
+static void near_of(void) {
+    nearS = 1.0f; nearW = 0.0f;
+    if (P[0][3] == 0.0f && P[1][3] == 0.0f && P[2][3] < 0.0f && P[3][3] == 0.0f && P[2][2] < -1.0f) {       /* (a plain perspective) */
+        const float n = P[3][2] / (P[2][2] + P[2][3]);
+        if (n > NEAREST) { nearS = NEAREST / n; nearW = n; }
+    }
+}
 static float rtSx = 1.0f;
 
 /* ------------------------------------------------------------------------------------------------ textures */
-typedef struct { const uint8_t *addr, *pal; uint32_t bytes; uint16_t line; uint8_t fmt, siz, mode; GLuint id; uint32_t sum; int next; int16_t w, h, ax, ay, aw, ah; uint32_t used, size; } Tex;      /* ax..ah: in the atlas; size: a finer picture's bytes */
+typedef struct { const uint8_t *addr, *pal; uint32_t bytes; uint16_t line; uint8_t fmt, siz, mode; GLuint id; uint32_t sum; int next; int16_t w, h, ax, ay, aw, ah; uint32_t used, size; uint8_t past; } Tex;      /* ax..ah: in the atlas; size: a finer picture's bytes; past: that is drawn past its edge, 1 across, 2 down */
 static Tex *sTex;
 static int sTexN, sTexMax, sTexHash[2048];
 static unsigned sTexBytes;
@@ -203,8 +215,12 @@ static void upload(Tex *t) {
     if (!t->id) glGenTextures(1, &t->id);
     bind_tex_params(t->id, t->mode >> 4, wrap_of(t->mode & 3), wrap_of(t->mode >> 2 & 3));
     if ((sHd || sTexLog) && finer(t, &p)) {
-        const uint8_t *d = p.data;
-        int i, w = p.w, h = p.h;
+        const uint8_t *d;
+        HdPic q;
+        const int made = hd_edges(&p, t->past & 1, t->past >> 1, &q);      /* (the goombas' faces) */
+        int i, w, h;
+        if (made) { if (sTexLog) arm_log("hd: edges of %dx%d, %u for %u bytes\n", q.w, q.h, q.bytes, p.bytes); p = q; }
+        d = p.data; w = p.w; h = p.h;
         for (i = 0; i < p.levels; i++) {
             const int n = p.kind == HD_ETC1 ? (w + 3) / 4 * ((h + 3) / 4) * 8 : w * h * 2;
             if (p.kind == HD_ETC1) glCompressedTexImage2D(GL_TEXTURE_2D, i, p.format, w, h, 0, n, d);
@@ -215,6 +231,7 @@ static void upload(Tex *t) {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, p.levels > 1 ? GL_LINEAR_MIPMAP_NEAREST : GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         t->size = p.bytes;
+        if (made) free((void *)p.data);
         return;
     }
     t->size = 0;
@@ -699,8 +716,16 @@ static void submit(int last) {
 }
 
 /* ------------------------------------------------------------------------------------------------ the triangles */
+static int sSolid;                      /* the state's triangles hide what is behind them */
 static int atlasOn, sNoAtlas, sUseAtlas;        /* the state's texture is in the atlas; not for this one; there is one */
 static float aSt[4], aW, aH, aX, aY;
+static int sWatch;                              /* the state's texture, if it is a finer one whose edge goes on for ever, until a triangle is past that */
+static uint8_t sWatchFor;
+static float wSt[4];
+static uint8_t past_edge(const LVtx *v) {
+    const float x = v->v.u * wSt[0] + wSt[2], y = v->v.v * wSt[1] + wSt[3];
+    return (uint8_t)((x < -0.04f || x > 1.04f) | (y < -0.04f || y > 1.04f) << 1);
+}
 /* what the triangles after this are drawn with */
 static void set_state(void) {
     Material *m = material();
@@ -710,7 +735,7 @@ static void set_state(void) {
     const uint32_t *w = (const uint32_t *)&s;
     int solid;
     const int wasAtlas = atlasOn;
-    dirty = atlasOn = 0;
+    dirty = atlasOn = sWatch = 0;
     memset(&s, 0, sizeof(s));
     s.prg = program(m);
     if (s.prg->reads[0] || s.prg->reads[1]) {
@@ -728,6 +753,8 @@ static void set_state(void) {
                 s.tex[0] = sAtlas[linear].id;
             } else {
                 s.tex[0] = tex_gl(t);
+                sWatchFor = (uint8_t)(((t->mode & G_TX_CLAMP) != 0) | ((t->mode >> 2 & G_TX_CLAMP) != 0) << 1) & (uint8_t)~t->past;
+                if (t->size && sWatchFor) { sWatch = (int)(t - sTex); memcpy(wSt, s.st, 16); }
             }
         }
         if (s.prg->reads[1]) s.tex[1] = tex_gl(texture(1, linear));
@@ -735,6 +762,7 @@ static void set_state(void) {
     if (wasAtlas | atlasOn) nGen++;     /* (their coordinates are worked out for the one picture: not to be shared with the next draw) */
     if (geom & G_ZBUFFER) s.depth = (uint8_t)(1 | ((omL & Z_UPD) ? 2 : 0) | ((omL & ZMODE_DEC) == ZMODE_DEC ? 4 : 0));
     s.blend = (uint8_t)s.prg->blend;
+    sSolid = (s.depth & 2) && !s.blend;
     memcpy(s.vp, vp, 8);
     memcpy(s.sc, sc, 8);
     for (i = 0; i < 4; i++) {
@@ -785,11 +813,50 @@ static inline int in_picture(const LVtx *v) {
     return x >= -0.001f && x <= 1.001f && y >= -0.001f && y <= 1.001f;
 }
 
+#define NEARER 64                       /* in `clip`: nearer than the game's own near plane */
+/* the part of a polygon where x * k[0] + y * k[1] + w * k[2] + k[3] >= 0 */
+static int cut(NVtx *o, const NVtx *p, int n, const float k[4]) {
+    int i, j, m = 0;
+    for (i = 0; i < n; i++) {
+        const NVtx *a = &p[i], *b = &p[i + 1 < n ? i + 1 : 0];
+        const float da = a->x * k[0] + a->y * k[1] + a->w * k[2] + k[3], db = b->x * k[0] + b->y * k[1] + b->w * k[2] + k[3];
+        if (da >= 0.0f) o[m++] = *a;
+        if ((da >= 0.0f) != (db >= 0.0f)) {
+            const float f = da / (da - db), *fa = &a->x, *fb = &b->x;
+            float *fo = &o[m].x;
+            for (j = 0; j < 6; j++) fo[j] = fa[j] + (fb[j] - fa[j]) * f;
+            for (j = 0; j < 4; j++) { const int ca = ((const uint8_t *)&a->c)[j], cb = ((const uint8_t *)&b->c)[j]; ((uint8_t *)&o[m].c)[j] = (uint8_t)(ca + (float)(cb - ca) * f + 0.5f); }
+            m++;
+        }
+    }
+    return m;
+}
+
+static void put(LVtx *a, LVtx *b, LVtx *c);
+/* A triangle that comes nearer than the game's near plane. 1: it is drawn as it is. Else what is beyond the plane has been drawn, as the game would have it. */
+static int near_part(const LVtx *a, const LVtx *b, const LVtx *c) {
+    /* where Mario mostly is, in parts of the half picture: what would be drawn over that is left out */
+    static const float kMid[4][4] = { { 1, 0, 0.3f, 0 }, { -1, 0, 0.3f, 0 }, { 0, 1, 0.75f, 0 }, { 0, -1, 0.6f, 0 } };
+    const float here[4] = { 0, 0, -1, nearW }, there[4] = { 0, 0, 1, -nearW }, eye[4] = { 0, 0, 1, -NEAREST };
+    NVtx p[2][12], in[3];
+    int n, i;
+    in[0] = a->v; in[1] = b->v; in[2] = c->v;
+    if (sSolid) {
+        n = cut(p[0], in, 3, here);
+        n = cut(p[1], p[0], n, eye);
+        for (i = 0; i < 4 && n; i++) n = cut(p[i & 1], p[~i & 1], n, kMid[i]);
+        if (!n) return 1;
+    }
+    n = cut(p[0], in, 3, there);
+    for (i = 0; i < n; i++) { LVtx *d = &L[NVERTS + 4 + i]; d->v = p[0][i]; d->gen = 0; d->clip = 0; }
+    for (i = 2; i < n; i++) put(&L[NVERTS + 4], &L[NVERTS + 4 + i - 1], &L[NVERTS + 4 + i]);
+    return 0;
+}
+
 static inline void tri(unsigned ia, unsigned ib, unsigned ic) {
     LVtx *a = &L[ia], *b = &L[ib], *c = &L[ic];
     const uint32_t cull = geom & G_CULL_BOTH;
-    uint16_t *o;
-    if (a->clip & b->clip & c->clip) return;
+    if (a->clip & b->clip & c->clip & (NEARER - 1)) return;
     if (cull) {                         /* which way it faces: the sign of the corners' determinant */
         const float ax = a->v.x, ay = a->v.y, aw = a->v.w;
         const float ex = b->v.x - ax, ey = b->v.y - ay, ew = b->v.w - aw, fx = c->v.x - ax, fy = c->v.y - ay, fw = c->v.w - aw;
@@ -798,7 +865,23 @@ static inline void tri(unsigned ia, unsigned ib, unsigned ic) {
     }
     if (UNLIKELY(nv + 8 > MAX_NV || ni + 12 > MAX_NI)) submit(0);
     if (UNLIKELY(dirty)) { sNoAtlas = 0; set_state(); }
+    if (UNLIKELY((a->clip | b->clip | c->clip) & NEARER) && !near_part(a, b, c)) return;
+    put(a, b, c);
+}
+
+static void put(LVtx *a, LVtx *b, LVtx *c) {
+    uint16_t *o;
     if (UNLIKELY(atlasOn) && !(in_picture(a) && in_picture(b) && in_picture(c))) { sNoAtlas = 1; set_state(); }  /* it goes round: a texture of its own */
+    if (UNLIKELY(sWatch)) {
+        const uint8_t past = (past_edge(a) | past_edge(b) | past_edge(c)) & sWatchFor;
+        if (past) {                     /* the same name, so what was noted down with it has it too */
+            Tex *t = &sTex[sWatch];
+            t->past |= past;
+            upload(t);
+            sWatchFor &= (uint8_t)~past;
+            if (!sWatchFor) sWatch = 0;
+        }
+    }
     o = &nIdx[ni];
     o[0] = slot(a); o[1] = slot(b); o[2] = slot(c);
     ni += 3;
@@ -828,7 +911,7 @@ static void vertices(unsigned n, unsigned dest, const Vtx *v) {
     static const uint32_t kLow[4] = { 1, 4, 16, 0 }, kHigh[4] = { 2, 8, 32, 0 };
     const uint32x4_t low = vld1q_u32(kLow), high = vld1q_u32(kHigh);
     const int fog = (geom & G_FOG) != 0, lit = (geom & G_LIGHTING) != 0, gen = lit && (geom & G_TEXTURE_GEN);
-    const float fm = (float)fogMul, fo = (float)fogOfs;
+    const float fm = (float)fogMul / nearS, fo = (float)fogOfs - (float)fogMul * (1.0f - nearS) / nearS;
     const int32_t ss[2] = { scaleS, scaleT };
     const int32x2_t s2 = vld1_s32(ss);
     float32x4_t m0, m1, m2, m3, amb = vdupq_n_f32(0);
@@ -836,7 +919,7 @@ static void vertices(unsigned n, unsigned dest, const Vtx *v) {
     LVtx *d;
     if (dest >= NVERTS) return;
     if (dest + n > NVERTS) n = NVERTS - dest;
-    if (mpDirty) { mat_mul(MP, MV[mvTop], P); mpDirty = 0; }
+    if (mpDirty) { int i; mat_mul(MP, MV[mvTop], P); for (i = 0; nearS < 1.0f && i < 4; i++) MP[i][2] = MP[i][2] * nearS + MP[i][3] * (1.0f - nearS); mpDirty = 0; }
     m0 = vld1q_f32(MP[0]); m1 = vld1q_f32(MP[1]); m2 = vld1q_f32(MP[2]); m3 = vld1q_f32(MP[3]);
     m0 = vsetq_lane_f32(MP[0][0] * aspectX, m0, 0); m1 = vsetq_lane_f32(MP[1][0] * aspectX, m1, 0);
     m2 = vsetq_lane_f32(MP[2][0] * aspectX, m2, 0); m3 = vsetq_lane_f32(MP[3][0] * aspectX, m3, 0);
@@ -867,6 +950,7 @@ static void vertices(unsigned n, unsigned dest, const Vtx *v) {
         int32x2_t uv;
         vst1q_f32(&d->v.x, p);
         vst1_lane_u8(&d->clip, vreinterpret_u8_u32(vorr_u32(o2, vdup_lane_u32(o2, 1))), 0);
+        if (UNLIKELY(d->v.w < nearW)) d->clip |= NEARER;
         d->gen = 0;
         if (!gen) {                     /* the coordinates, as shorts (they wrap), then as numbers */
             uv = vget_low_s32(vmovl_s16(vreinterpret_s16_s32(vld1_dup_s32((const int32_t *)v->v.tc))));
@@ -993,6 +1077,7 @@ static void run(const Gfx *g) {
                 const uint32_t p = C0(0, 8) ^ G_MTX_PUSH;
                 if (p & G_MTX_PROJECTION) {
                     if (p & G_MTX_LOAD) memcpy(P, m, 64); else mat_mul(P, m, P);
+                    near_of();
                 } else {
                     if ((p & G_MTX_PUSH) && mvTop < 10) { memcpy(MV[mvTop + 1], MV[mvTop], 64); mvTop++; }
                     if (p & G_MTX_LOAD) memcpy(MV[mvTop], m, 64); else mat_mul(MV[mvTop], m, MV[mvTop]);
